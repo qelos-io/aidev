@@ -13,6 +13,8 @@ export interface ThinkingTaskPlan {
   /** Short summary of the ticket goal for compact sub-task prompts (from analyze step). */
   taskSummary?: string;
   subtasks: SubTask[];
+  /** Date (epoch ms) of the newest human ticket comment the plan was made with; 0 when there was none. */
+  lastHumanCommentAt?: number;
 }
 
 export interface NonCodeSubTaskResult {
@@ -24,6 +26,8 @@ export interface NonCodeSubTaskResult {
 export interface ThinkingSubtaskPromptOptions {
   /** Smaller prompt: concise goal + truncated plan; used when there are no human ticket comments or on AI retry. */
   compact: boolean;
+  /** Human ticket conversation, oldest first. Included in both prompt sizes. */
+  ticketContext?: string;
 }
 
 export interface PlanningSubtaskDraft {

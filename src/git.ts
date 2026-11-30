@@ -556,6 +556,13 @@ export function hasCommitsAhead(remote: string, baseBranch: string, cwd?: string
   return count > 0;
 }
 
+/** The commit HEAD points at, or null when it cannot be resolved. */
+export function getHeadCommit(cwd?: string): string | null {
+  const result = git(['rev-parse', '--verify', '-q', 'HEAD'], cwd);
+  if (result.status !== 0) return null;
+  return result.stdout.trim() || null;
+}
+
 /**
  * Stages everything except aidev's skills-source links. The local exclude is
  * (re)written first so `git add -A` skips them, and anything that still got

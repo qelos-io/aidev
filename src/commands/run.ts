@@ -824,6 +824,28 @@ export function readTaskPlan(taskId: string): ThinkingTaskPlan | null {
   }
 }
 
+function newestCommentDate(comments: Comment[]): number {
+  return comments.reduce((newest, c) => Math.max(newest, c.date || 0), 0);
+}
+
+/**
+ * True when a human commented after the saved plan was made, so its steps may no longer match what
+ * is wanted. Plans saved without `lastHumanCommentAt` are dated by their last write.
+ */
+export function isTaskPlanOutdated(plan: ThinkingTaskPlan, humanComments: Comment[]): boolean {
+  const newest = newestCommentDate(humanComments);
+  if (!newest) return false;
+  let seen = plan.lastHumanCommentAt;
+  if (seen === undefined) {
+    try {
+      seen = fs.statSync(taskPlanPath(plan.taskId)).mtimeMs;
+    } catch {
+      return false;
+    }
+  }
+  return newest > seen;
+}
+
 export function subtaskDepth(id: number | string): number {
   if (typeof id === 'number') return 0;
   return (id.match(/\./g) || []).length;
@@ -2077,15 +2099,15 @@ async function executeSubTask(
   runners: AIRunner[],
   reviewContext: string | undefined,
   previousError: string | undefined,
-  hasTicketConversationContext: boolean,
-): Promise<'ok' | 'failed' | 'stopped'> {
+  ticketContext: string,
+): Promise<{ outcome: 'ok' | 'failed' | 'stopped'; notes: string }> {
   const instructionsPath = taskInstructionsPath(task.id);
   const instructions = fs.existsSync(instructionsPath)
     ? fs.readFileSync(instructionsPath, 'utf8')
     : '';
 
   const useCompactPrompt =
-    (!!previousError && previousError !== '__git__') || !hasTicketConversationContext;
+    (!!previousError && previousError !== '__git__') || !ticketContext.trim();
 
   const prompt = augmentPromptForAssets(
     buildThinkingSubtaskPrompt(
@@ -2095,7 +2117,7 @@ async function executeSubTask(
       instructions,
       reviewContext,
       previousError,
-      { compact: useCompactPrompt },
+      { compact: useCompactPrompt, ticketContext },
     ),
     task.id,
   );
@@ -2103,6 +2125,13 @@ async function executeSubTask(
 
   let implemented = false;
   let previousNotes = '';
+  const headBefore = git.getHeadCommit();
+  const branchBefore = git.getCurrentBranch();
+  /** Agents sometimes commit their own work, which leaves the working tree clean. */
+  const committedByAgent = (): boolean => {
+    const head = git.getHeadCommit();
+    return !!headBefore && !!head && head !== headBefore && git.getCurrentBranch() === branchBefore;
+  };
 
   for (const runner of runners) {
     if (!runner.isAvailable()) continue;
@@ -2113,10 +2142,10 @@ async function executeSubTask(
     );
 
     if (result.stoppedByStatus) {
-      return 'stopped';
+      return { outcome: 'stopped', notes: previousNotes };
     }
 
-    if (result.success && git.hasChanges()) {
+    if (result.success && (git.hasChanges() || committedByAgent())) {
       implemented = true;
       break;
     }
@@ -2130,7 +2159,7 @@ async function executeSubTask(
     }
   }
 
-  return implemented ? 'ok' : 'failed';
+  return { outcome: implemented ? 'ok' : 'failed', notes: previousNotes };
 }
 
 async function implementThinkingTask(
@@ -2175,8 +2204,10 @@ async function implementThinkingTask(
   }
 
   let ticketConversationContext = '';
+  let humanComments: Comment[] = [];
   try {
     const comments = await provider.getComments(task.id);
+    humanComments = filterAutomatedComments(comments, config.commentPrefix);
     ticketConversationContext = await buildConversationContext(task, comments, config, runners);
   } catch { /* ignore */ }
   let context = ticketConversationContext;
@@ -2205,10 +2236,19 @@ async function implementThinkingTask(
 
   // Check for an existing plan (resume scenario)
   let plan = readTaskPlan(task.id);
+  let supersededPlanContext = '';
+  if (plan && isTaskPlanOutdated(plan, humanComments)) {
+    logger.info('New ticket comment since the saved task plan was made — analyzing again');
+    supersededPlanContext =
+      '\n\n## Previous plan (replaced because of newer ticket comments)\n' +
+      'The newest comments take priority. Steps marked done are already committed on this branch — do not repeat them. ' +
+      `Do not carry over other steps unless they are still needed.\n\n${formatSubtaskList(plan)}`;
+    plan = null;
+  }
   if (plan) {
     logger.info(`Found existing task plan with ${plan.subtasks.length} sub-tasks — resuming`);
   } else {
-    let analysisContext = safeContext;
+    let analysisContext = safeContext + supersededPlanContext;
     if (escalationContext) {
       analysisContext += `\n\n${escalationContext}`;
     }
@@ -2236,6 +2276,8 @@ async function implementThinkingTask(
       return;
     }
 
+    plan.lastHumanCommentAt = newestCommentDate(humanComments);
+    writeTaskPlan(plan);
     logger.info(`Task broken into ${plan.subtasks.length} sub-tasks`);
 
     try {
@@ -2279,6 +2321,7 @@ async function implementThinkingTask(
   }
 
   let allSucceeded = true;
+  const subtaskTicketContext = applySafeMode(task, ticketConversationContext, config).context;
 
   for (let i = 0; i < plan.subtasks.length; i++) {
     const subtask = plan.subtasks[i];
@@ -2369,10 +2412,10 @@ async function implementThinkingTask(
       runners,
       reviewContext,
       previousError,
-      ticketConversationContext.trim().length > 0,
+      subtaskTicketContext,
     );
 
-    if (subtaskResult === 'stopped') {
+    if (subtaskResult.outcome === 'stopped') {
       await handleImplementationStoppedByStatus(
         task,
         'task status changed externally',
@@ -2386,10 +2429,14 @@ async function implementThinkingTask(
       return;
     }
 
-    if (subtaskResult === 'failed') {
+    if (subtaskResult.outcome === 'failed') {
       const diagnostics = collectAndLogDiagnostics();
+      // The agent's own output says why the step failed; the environment report alone does not.
+      const agentLog = tailOfLog(redactForComment(subtaskResult.notes));
+      const fence = fenceFor(agentLog);
+      const agentSection = agentLog ? `Agent output (tail):\n${fence}\n${agentLog}\n${fence}\n\n` : '';
       subtask.status = 'failed';
-      subtask.lastError = truncateError(diagnostics);
+      subtask.lastError = truncateError(agentSection + diagnostics);
       writeTaskPlan(plan);
       allSucceeded = false;
       logger.error(`  Step ${subtask.id} failed: ${subtask.title}`);
@@ -2397,7 +2444,7 @@ async function implementThinkingTask(
       try {
         await postCommentWithHooks(
           task,
-          `${config.commentPrefix} Step ${subtask.id} failed: ${subtask.title}\n\n${formatSubtaskList(plan)}\n\n${diagnostics}`,
+          `${config.commentPrefix} Step ${subtask.id} failed: ${subtask.title}\n\n${formatSubtaskList(plan)}\n\n${agentSection}${diagnostics}`,
           config, provider, hooks, vm
         );
       } catch { /* ignore */ }
@@ -2413,7 +2460,8 @@ async function implementThinkingTask(
       logger.error(`  Failed to validate .aidev/assets gitignore before step ${subtask.id} commit`);
       break;
     }
-    if (!git.addAll() || !git.commit(`${config.commentPrefix} Step ${subtask.id}: ${subtask.title}\n\nTask: ${task.url}`, branchName)) {
+    // Nothing to commit when the agent already committed the step itself.
+    if (git.hasChanges() && (!git.addAll() || !git.commit(`${config.commentPrefix} Step ${subtask.id}: ${subtask.title}\n\nTask: ${task.url}`, branchName))) {
       subtask.status = 'failed';
       subtask.lastError = '__git__';
       writeTaskPlan(plan);

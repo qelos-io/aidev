@@ -19,6 +19,8 @@ import {
   cleanupStaleThinkingArtifacts,
   THINKING_ARTIFACT_MAX_AGE_MS,
   SUBTASK_PROMPT_COMPACT_DESCRIPTION_FALLBACK_MAX,
+  SUBTASK_PROMPT_COMPACT_INSTRUCTIONS_MAX,
+  isTaskPlanOutdated,
 } from '../commands/run';
 import type { Task } from '../types';
 import type { AIRunner, AIRunResult } from '../ai/base';
@@ -136,6 +138,16 @@ describe('buildThinkingSubtaskPrompt', () => {
     assert.match(text, /TypeError: oops/);
   });
 
+  it('includes ticket comments in compact retry prompts, keeping the newest', () => {
+    const ticketContext = `old ${'x'.repeat(SUBTASK_PROMPT_COMPACT_INSTRUCTIONS_MAX)}\ndana: just fix the CI tests`;
+    const text = buildThinkingSubtaskPrompt(
+      sub, stubTask(), basePlan, '', undefined, 'boom', { compact: true, ticketContext },
+    );
+    assert.match(text, /## Ticket comments/);
+    assert.match(text, /dana: just fix the CI tests/);
+    assert.match(text, /earlier conversation truncated/);
+  });
+
   it('omits previous-attempt section for __git__ sentinel', () => {
     const text = buildThinkingSubtaskPrompt(
       sub,
@@ -147,6 +159,35 @@ describe('buildThinkingSubtaskPrompt', () => {
       { compact: true },
     );
     assert.doesNotMatch(text, /Previous attempt failure diagnostics/);
+  });
+});
+
+// ─── isTaskPlanOutdated ───────────────────────────────────────────────────────
+
+describe('isTaskPlanOutdated', () => {
+  const comment = (date: number) => ({ id: 'c', text: 'fix CI', author: 'dana', authorId: '1', date });
+  const plan: ThinkingTaskPlan = { taskId: 'NO-FILE', taskName: 'demo', subtasks: [] };
+
+  it('is true only for a comment newer than the plan has seen', () => {
+    const seen = { ...plan, lastHumanCommentAt: 100 };
+    assert.equal(isTaskPlanOutdated(seen, [comment(101)]), true);
+    assert.equal(isTaskPlanOutdated(seen, [comment(100)]), false);
+    assert.equal(isTaskPlanOutdated(seen, []), false);
+  });
+
+  it('dates a plan without lastHumanCommentAt by its file write time', () => {
+    const cwd = process.cwd();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-plan-age-'));
+    process.chdir(dir);
+    try {
+      const legacy = { ...plan, taskId: 'LEGACY' };
+      writeTaskPlan(legacy);
+      assert.equal(isTaskPlanOutdated(legacy, [comment(Date.now() + 60_000)]), true);
+      assert.equal(isTaskPlanOutdated(legacy, [comment(Date.now() - 60_000)]), false);
+    } finally {
+      process.chdir(cwd);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

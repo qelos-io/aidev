@@ -160,10 +160,19 @@ export function buildThinkingSubtaskPrompt(
     instructionsSection = `## Full implementation instructions\n${instr}\n`;
   }
 
+  // The newest comments are at the end, so that is the part to keep.
+  let ticketContext = options.ticketContext?.trim() ?? '';
+  if (ticketContext.length > SUBTASK_PROMPT_COMPACT_INSTRUCTIONS_MAX) {
+    ticketContext = `(earlier conversation truncated) …\n${ticketContext.slice(-SUBTASK_PROMPT_COMPACT_INSTRUCTIONS_MAX)}`;
+  }
+  const ticketSection = ticketContext
+    ? `\n## Ticket comments (oldest first)\nWritten by people on this ticket. Where the newest comments disagree with the plan or the step below, follow the comments.\n\n${ticketContext}\n\n`
+    : '';
+
   return `You are implementing step ${subtask.id} of a multi-step task.
 
 Overall task: ${task.name}${taskContextSection}
-${instructionsSection}${reviewContext || ''}${retrySection}## Progress
+${instructionsSection}${ticketSection}${reviewContext || ''}${retrySection}## Progress
 ${completedSteps || '(no steps completed yet)'}
 
 ## Current step: ${subtask.id}. ${subtask.title}
