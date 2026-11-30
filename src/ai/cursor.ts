@@ -1,4 +1,4 @@
-import { AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
 import { commandExists, getUserShellEnv, spawnCommand } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -79,7 +79,7 @@ export class CursorRunner implements AIRunner {
 
     const result = await runSpawnAttempts('agent', attempts, {
       encoding: 'utf8',
-      timeout: 10 * 60 * 1000,
+      timeout: AGENT_RUN_TIMEOUT_MS,
       cwd,
       env: getUserShellEnv(),
       input: withSkillsHint(fullPrompt, options?.extraContext),

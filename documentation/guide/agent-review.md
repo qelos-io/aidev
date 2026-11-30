@@ -106,7 +106,7 @@ The review prompt includes the full PR diff. When it is longer than 20,000 chara
 
 ### The review phase always runs
 
-Agent review and auto-merge run after the task phase of `aidev run`. If processing tasks fails with an error, aidev still runs both before exiting with a non-zero status, so a failing task cannot keep reviewed or accepted tasks from being handled. A runner that exceeds its time limit (10 minutes) is stopped together with every process it started (for example test runners launched by the agent), so leftovers can no longer keep a run open.
+Agent review and auto-merge run after the task phase of `aidev run`. If processing tasks fails with an error, aidev still runs both before exiting with a non-zero status, so a failing task cannot keep reviewed or accepted tasks from being handled. A runner that exceeds its time limit (1 hour) is stopped together with every process it started (for example test runners launched by the agent), so leftovers can no longer keep a run open.
 
 ## Related
 

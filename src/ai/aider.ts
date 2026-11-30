@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import { ensureSessionsDir, getSessionsDir } from '../sessions';
-import { AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
 import { commandExists, getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -40,7 +40,7 @@ export class AiderRunner implements AIRunner {
 
     const result = await runSpawnAttempts('aider', [args], {
       encoding: 'utf8',
-      timeout: 15 * 60 * 1000,
+      timeout: AGENT_RUN_TIMEOUT_MS,
       cwd: options?.cwd ?? process.cwd(),
       env: getUserShellEnv(),
       signal: options?.signal,

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
 import { commandExists, getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -41,7 +41,7 @@ async function runViaCli(fullPrompt: string, options?: AIRunOptions): Promise<AI
 
     const result = await runSpawnAttempts('devin', [args], {
       encoding: 'utf8',
-      timeout: 10 * 60 * 1000,
+      timeout: AGENT_RUN_TIMEOUT_MS,
       cwd,
       env: getUserShellEnv(),
       signal: options?.signal,

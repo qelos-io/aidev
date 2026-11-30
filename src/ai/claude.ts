@@ -1,4 +1,4 @@
-import { AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
 import { commandExists, getUserShellEnv, spawnCommand } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -110,7 +110,7 @@ export class ClaudeRunner implements AIRunner {
 
     const result = await runSpawnAttempts('claude', attempts, {
       encoding: 'utf8',
-      timeout: 10 * 60 * 1000,
+      timeout: AGENT_RUN_TIMEOUT_MS,
       cwd: options?.cwd ?? process.cwd(),
       env: getUserShellEnv(),
       signal: options?.signal,

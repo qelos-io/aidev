@@ -1,11 +1,10 @@
-import { AIRunner, AIRunOptions, AIRunResult, AISessionOptions } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult, AISessionOptions } from './base';
 import { logger } from '../logger';
 import { parseAnthropicTokens, pickNextToken } from '../config';
 import { getMcpState } from '../mcp';
 import { getAssetDirs } from './skillsContext';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
-const RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const DEFAULT_MODEL = 'claude-opus-4-6';
 const DEFAULT_MAX_RETRIES = 3;
 const RETRY_BACKOFF_BASE_MS = 1000;
@@ -164,8 +163,8 @@ export class AnthropicSdkRunner implements AIRunner {
     let timedOut = false;
     const watchdog = setTimeout(() => {
       timedOut = true;
-      logger.warn(`Anthropic SDK run exceeded ${RUN_TIMEOUT_MS / 1000}s — cancelling`);
-    }, RUN_TIMEOUT_MS);
+      logger.warn(`Anthropic SDK run exceeded ${AGENT_RUN_TIMEOUT_MS / 1000}s — cancelling`);
+    }, AGENT_RUN_TIMEOUT_MS);
 
     try {
       const sdk: any = await this.loadSdk();

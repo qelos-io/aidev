@@ -1,3 +1,6 @@
+/** Time limit for a single agent run. Generous because agents run builds and test suites. */
+export const AGENT_RUN_TIMEOUT_MS = 60 * 60 * 1000;
+
 /**
  * A conversation session shared across several `run()` calls so a follow-up
  * prompt sees the full context of the first one. `id` is an aidev-generated
