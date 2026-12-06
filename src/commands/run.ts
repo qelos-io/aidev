@@ -11,7 +11,7 @@ import * as git from '../git';
 import {
   isGhAuthenticated, isGhInstalled, isGitHubRemote, resolveGithubRepo, createPullRequest,
   getPrNumberForBranch, fetchUnresolvedReviewThreads, resolveReviewThread,
-  replyToReviewThread, filterUnresolvedByNonAidev,
+  replyToReviewThread, filterUnresolvedByNonAidev, fetchFailingPrChecks,
   ReviewThread,
 } from '../github';
 import { collectAndLogDiagnostics } from '../diagnostics';
@@ -31,7 +31,7 @@ import { setupSkills, linkSkillsInto, type SkillsRuntime } from '../skills-runti
 import { shouldUseWorktree } from '../worktree';
 import { absolutizeAssetPaths, releaseAllWorktrees, releaseWorktree, trackWorktree, withCwd } from '../worktreeSession';
 import { unlinkAllSkills } from '../skills-link';
-import { resolveDoneStatus } from './accepted';
+import { resolveDoneStatus, isLastCommentCiFailureNotice } from './accepted';
 import { collectSecrets, sanitizeTaskForSafeMode } from '../safeMode';
 import {
   checkImplementationStillActive,
@@ -1172,14 +1172,17 @@ async function processTask(
 
     if (isPending) {
       const hasHumanFollowUp = hasHumanComment(comments, config.commentPrefix);
-      if (!hasHumanFollowUp && !trigger) {
-        logger.info(`[${task.id}] "${task.name}" skipped — pending task has no human comment or trigger word ("${config.triggerWord}")`);
+      const hasCiFailureNotice = isLastCommentCiFailureNotice(comments, config.commentPrefix);
+      if (!hasHumanFollowUp && !trigger && !hasCiFailureNotice) {
+        logger.info(`[${task.id}] "${task.name}" skipped — pending task has no human comment, trigger word ("${config.triggerWord}"), or CI failure notice`);
         return 'skipped';
       }
       logger.info(
         trigger
           ? `Trigger word "${config.triggerWord}" found — re-processing pending task`
-          : 'Pending task has a human comment — proceeding'
+          : hasCiFailureNotice
+            ? 'Pending task has failing CI workflows — attempting to fix'
+            : 'Pending task has a human comment — proceeding'
       );
     } else {
       if (!trigger) {
@@ -1742,6 +1745,16 @@ async function implementTaskOnBranch(
   if (reviewThreads.length > 0) {
     logger.info(`Found ${reviewThreads.length} unresolved review comment(s) to address`);
     context += formatReviewComments(reviewThreads);
+  }
+
+  // Include failing CI checks so the agent knows what to fix and how to inspect logs
+  if (branchExists) {
+    const failedChecks = fetchFailingPrChecks(branchName);
+    if (failedChecks.length > 0) {
+      const list = failedChecks.map((c) => (c.link ? `- [${c.name}](${c.link})` : `- ${c.name}`)).join('\n');
+      context += `\n\n## Failing CI Workflows\n\nThe following CI checks are failing on the pull request for this branch:\n${list}\n\nFix these failures. Use \`gh pr checks ${branchName}\` to see all check statuses and \`gh run view <run-id> --log-failed\` to read failure logs.`;
+      logger.info(`[${task.id}] Added ${failedChecks.length} failing CI check(s) to agent context`);
+    }
   }
 
   const { task: safeTask, context: safeContext } = applySafeMode(task, context, config);

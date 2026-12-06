@@ -12,6 +12,7 @@ import {
 } from '../github';
 import * as git from '../git';
 import { getInReviewStatus } from './run';
+import { getPendingStatus } from '../taskStatus';
 
 const DONE_STATUS_CANDIDATES = ['done', 'closed', 'finish', 'success', 'prod'];
 
@@ -273,6 +274,12 @@ export async function acceptedCommand(
         logger.warn(
           `[${task.id}] Failed to post CI failure notice: ${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+      try {
+        await provider.updateStatus(task.id, getPendingStatus(config));
+        logger.info(`[${task.id}] Status set to pending — task will be re-processed to fix CI failures.`);
+      } catch (err) {
+        logger.warn(`[${task.id}] Failed to set status to pending: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;
     }
