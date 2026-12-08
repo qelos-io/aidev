@@ -94,6 +94,15 @@ export function isLastCommentCiFailureNotice(
   return !!last && last.text.startsWith(commentPrefix) && last.text.includes(ACCEPTED_CI_FAILURE_MARKER);
 }
 
+/** True when the most recent comment is an aidev merge-conflict notice. */
+export function isLastCommentConflictNotice(
+  comments: Comment[],
+  commentPrefix: string,
+): boolean {
+  const last = comments[comments.length - 1];
+  return !!last && last.text.startsWith(commentPrefix) && last.text.includes(ACCEPTED_CONFLICT_MARKER);
+}
+
 export function hasAlreadyNotifiedConflict(
   comments: Comment[],
   commentPrefix: string,
@@ -236,6 +245,12 @@ export async function acceptedCommand(
         logger.warn(
           `[${task.id}] Failed to post conflict notice: ${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+      try {
+        await provider.updateStatus(task.id, getPendingStatus(config));
+        logger.info(`[${task.id}] Status set to pending — task will be re-processed to resolve conflicts.`);
+      } catch (err) {
+        logger.warn(`[${task.id}] Failed to set status to pending: ${err instanceof Error ? err.message : String(err)}`);
       }
       continue;
     }

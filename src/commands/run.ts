@@ -31,7 +31,7 @@ import { setupSkills, linkSkillsInto, type SkillsRuntime } from '../skills-runti
 import { shouldUseWorktree } from '../worktree';
 import { absolutizeAssetPaths, releaseAllWorktrees, releaseWorktree, trackWorktree, withCwd } from '../worktreeSession';
 import { unlinkAllSkills } from '../skills-link';
-import { resolveDoneStatus, isLastCommentCiFailureNotice } from './accepted';
+import { resolveDoneStatus, isLastCommentCiFailureNotice, isLastCommentConflictNotice } from './accepted';
 import { collectSecrets, sanitizeTaskForSafeMode } from '../safeMode';
 import {
   checkImplementationStillActive,
@@ -1173,8 +1173,9 @@ async function processTask(
     if (isPending) {
       const hasHumanFollowUp = hasHumanComment(comments, config.commentPrefix);
       const hasCiFailureNotice = isLastCommentCiFailureNotice(comments, config.commentPrefix);
-      if (!hasHumanFollowUp && !trigger && !hasCiFailureNotice) {
-        logger.info(`[${task.id}] "${task.name}" skipped — pending task has no human comment, trigger word ("${config.triggerWord}"), or CI failure notice`);
+      const hasConflictNotice = isLastCommentConflictNotice(comments, config.commentPrefix);
+      if (!hasHumanFollowUp && !trigger && !hasCiFailureNotice && !hasConflictNotice) {
+        logger.info(`[${task.id}] "${task.name}" skipped — pending task has no human comment, trigger word ("${config.triggerWord}"), CI failure notice, or conflict notice`);
         return 'skipped';
       }
       logger.info(
@@ -1182,7 +1183,9 @@ async function processTask(
           ? `Trigger word "${config.triggerWord}" found — re-processing pending task`
           : hasCiFailureNotice
             ? 'Pending task has failing CI workflows — attempting to fix'
-            : 'Pending task has a human comment — proceeding'
+            : hasConflictNotice
+              ? 'Pending task has merge conflicts — attempting to resolve'
+              : 'Pending task has a human comment — proceeding'
       );
     } else {
       if (!trigger) {

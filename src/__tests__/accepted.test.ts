@@ -5,6 +5,7 @@ import {
   ACCEPTED_CI_FAILURE_MARKER,
   buildAcceptedCiFailureComment,
   isLastCommentCiFailureNotice,
+  isLastCommentConflictNotice,
   buildAcceptedConflictComment,
   buildAcceptedMergeComment,
   buildAcceptedMergeFailureComment,
@@ -64,6 +65,18 @@ describe('CI failure notice', () => {
     assert.equal(isLastCommentCiFailureNotice([mk(notice), mk('human reply')], '[aidev]'), false);
     assert.equal(isLastCommentCiFailureNotice([], '[aidev]'), false);
     assert.equal(isLastCommentCiFailureNotice([mk(`other ${ACCEPTED_CI_FAILURE_MARKER}`)], '[aidev]'), false);
+  });
+});
+
+describe('isLastCommentConflictNotice', () => {
+  const mk = (text: string): Comment => ({ text } as Comment);
+
+  it('detects a conflict notice only when it is the last comment', () => {
+    const notice = buildAcceptedConflictComment({ commentPrefix: '[aidev]' } as Config, 'a/b', 'main');
+    assert.equal(isLastCommentConflictNotice([mk(notice)], '[aidev]'), true);
+    assert.equal(isLastCommentConflictNotice([mk(notice), mk('human reply')], '[aidev]'), false);
+    assert.equal(isLastCommentConflictNotice([], '[aidev]'), false);
+    assert.equal(isLastCommentConflictNotice([mk(`other ${ACCEPTED_CONFLICT_MARKER}`)], '[aidev]'), false);
   });
 });
 
