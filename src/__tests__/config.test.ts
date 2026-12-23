@@ -140,6 +140,35 @@ describe('sourceShellProfile', () => {
     assert.equal(child.stdout, 'child_test_value');
   });
 
+  itPosix('is not confused by what a profile prints', () => {
+    const rc = path.join(tmpDir, '.testrc');
+    fs.writeFileSync(rc, `echo "welcome=back"\nprintf 'no newline'\nexport ${testKey}=after_noise\n`);
+
+    sourceShellProfile([rc]);
+
+    assert.equal(process.env[testKey], 'after_noise');
+  });
+
+  itPosix('finds the default profiles in the home directory', () => {
+    const { HOME, SHELL, ZDOTDIR } = process.env;
+    try {
+      process.env.HOME = tmpDir;
+      process.env.SHELL = '/bin/bash';
+      delete process.env.ZDOTDIR;
+      // The guard Debian and Ubuntu put at the top of .bashrc.
+      fs.writeFileSync(path.join(tmpDir, '.bashrc'), `case $- in *i*) ;; *) return ;; esac\nexport ${testKey}=from_bashrc\n`);
+      fs.writeFileSync(path.join(tmpDir, '.zshrc'), `export ${testKey}=from_zshrc\n`);
+
+      sourceShellProfile();
+
+      assert.equal(process.env[testKey], process.platform === 'darwin' ? 'from_zshrc' : 'from_bashrc');
+    } finally {
+      process.env.HOME = HOME;
+      process.env.SHELL = SHELL;
+      if (ZDOTDIR !== undefined) process.env.ZDOTDIR = ZDOTDIR;
+    }
+  });
+
   itPosix('variable with special characters in value is captured correctly', () => {
     const rc = path.join(tmpDir, '.testrc');
     fs.writeFileSync(rc, `export ${testKey}="hello=world:path/to/thing"\n`);
