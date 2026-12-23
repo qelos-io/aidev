@@ -1,7 +1,8 @@
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
-import { commandExists, getUserShellEnv, spawnCommand } from '../platform';
+import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
+import { agentCommandExists, spawnAgentSync } from '../isolation';
 import { getMcpState } from '../mcp';
 import { buildSkillsHint, getAssetDirs, getExtraContextDirs } from './skillsContext';
 
@@ -38,7 +39,7 @@ function looksLikeAuthError(...texts: string[]): boolean {
 function logClaudeAuthStatus(cwd: string = process.cwd()): void {
   logger.warn('Running `claude auth status` for diagnostics...');
   try {
-    const result = spawnCommand('claude', ['auth', 'status'], {
+    const result = spawnAgentSync('claude', ['auth', 'status'], {
       encoding: 'utf8',
       timeout: 15000,
       cwd,
@@ -66,7 +67,7 @@ export class ClaudeRunner implements AIRunner {
   readonly supportsExternalContext = true;
 
   isAvailable(): boolean {
-    return commandExists('claude');
+    return agentCommandExists('claude');
   }
 
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
@@ -114,6 +115,7 @@ export class ClaudeRunner implements AIRunner {
       cwd: options?.cwd ?? process.cwd(),
       env: getUserShellEnv(),
       signal: options?.signal,
+      mounts: [...getExtraContextDirs(options?.extraContext), ...getAssetDirs(options?.assetDirs)],
       ...(promptViaStdin ? { input: fullPrompt } : {}),
     });
 

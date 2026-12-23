@@ -928,3 +928,23 @@ describe('createProvider (local) baseDir', () => {
     }
   });
 });
+
+describe('LocalProvider task ids', () => {
+  for (const filename of ['demo1-add-hello.md', 'a1b2-add-hello.md', 'hello.md']) {
+    it(`finds ${filename} again by the id it lists`, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-local-id-'));
+      try {
+        ensureTaskFolders(dir);
+        writeTask(dir, 'open', filename, sampleTask);
+        const provider = new LocalProvider(dir);
+        const [task] = await provider.fetchTasks();
+
+        await provider.updateStatus(task.id, 'in progress');
+
+        assert.equal((await provider.fetchTaskById(task.id))?.status, 'in progress');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});

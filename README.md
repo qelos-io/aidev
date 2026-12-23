@@ -94,6 +94,12 @@ Enable it any of three ways. Precedence is **CLI flag > task tag > env var**:
 
 **Weekly cleanup.** The weekly cleanup (also available as `aidev clean`) removes stale worktrees under `.aidev/worktrees`: those whose branch was deleted or merged, whose task is no longer active, or that show no activity for more than 7 days. The worktree of the currently active task is never removed. It then runs `git worktree prune` and deletes leftover directories git no longer knows about. The number removed is included in the cleanup log.
 
+## Isolation mode (Docker, opt-in)
+
+Set `AIDEV_ISOLATION=true` to run the agent CLIs inside a Docker container, with the repository mounted as a volume. aidev itself stays on your machine and handles the task provider, git and pull requests. Agents authenticate with API keys (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CURSOR_API_KEY`, `CODEX_API_KEY`, ...) or with a login made once via `aidev isolation shell`. If Docker is unavailable the run fails instead of running agents on your machine. aidev uses the published `ghcr.io/qelos-io/aidev-isolation` image by default; set `AIDEV_ISOLATION_IMAGE` to use your own.
+
+See the [isolation guide](https://qelos-io.github.io/aidev/guide/isolation) for keys, mounts and limits.
+
 ## Auto-shutdown of agent sub-processes
 
 Agent clients (claude, cursor, …) often leave things running: dev servers (node, python, go) and docker containers. With `AIDEV_AUTO_SHUTDOWN` enabled (the default), aidev stops those leftovers once the whole run is finished and every task is done. Processes are left alone between task iterations.

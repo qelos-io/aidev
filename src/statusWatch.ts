@@ -1,8 +1,9 @@
 import { AIRunner, AIRunOptions, AIRunResult } from './ai/base';
 import { logger } from './logger';
 import { TaskProvider } from './providers';
-import { Config, Task } from './types';
+import { Config } from './types';
 import { isActiveImplementationStatus } from './taskStatus';
+import { taskMatchesTag } from './providerViews';
 
 export { isActiveImplementationStatus } from './taskStatus';
 
@@ -22,12 +23,6 @@ export function resolveImplementationTag(config: Config, mode: ImplementationTag
     return config.consultTag || config.clickupTag;
   }
   return config.clickupTag;
-}
-
-function taskHasTag(task: Task, tag: string): boolean {
-  if (!tag) return true;
-  const wanted = tag.toLowerCase();
-  return task.tags.some((t) => t.toLowerCase() === wanted);
 }
 
 export async function checkImplementationStillActive(
@@ -50,7 +45,7 @@ export async function checkImplementationStillActive(
   }
 
   const requiredTag = resolveImplementationTag(config, tagMode);
-  if (requiredTag && !taskHasTag(task, requiredTag)) {
+  if (!taskMatchesTag(task.tags, requiredTag)) {
     return { active: false, reason: `required tag "${requiredTag}" was removed` };
   }
 

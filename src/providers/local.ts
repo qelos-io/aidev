@@ -123,6 +123,12 @@ export function renderSessionEntry(author: string, text: string): string {
 
 // ─── File helpers ──────────────────────────────────────────────────────────────
 
+/** A leading hex segment (the ids aidev generates), otherwise the whole file name. */
+function idFromFilename(filename: string): string {
+  const idMatch = filename.match(/^([a-f0-9]+)-/);
+  return idMatch ? idMatch[1] : filename.replace(/\.md$/, '');
+}
+
 function findTaskFile(
   baseDir: string,
   taskId: string
@@ -131,9 +137,11 @@ function findTaskFile(
     const dir = path.join(tasksRoot(baseDir), folder);
     if (!fs.existsSync(dir)) continue;
     const files = fs.readdirSync(dir);
-    const match = files.find(
-      (f) => f.startsWith(`${taskId}-`) && f.endsWith('.md') && !f.endsWith('.session.md')
-    );
+    const taskFiles = files.filter((f) => f.endsWith('.md') && !f.endsWith('.session.md'));
+    // The prefix fallback keeps short ids working for hand-named files (`task1-fix.md`).
+    const match =
+      taskFiles.find((f) => idFromFilename(f) === taskId) ??
+      taskFiles.find((f) => f.startsWith(`${taskId}-`));
     if (match) return { folder, filename: match, dir };
   }
   return null;
@@ -208,8 +216,7 @@ export class LocalProvider implements TaskProvider {
           if (taskType !== this.mode) continue;
         }
 
-        const idMatch = file.match(/^([a-f0-9]+)-/);
-        const id = idMatch ? idMatch[1] : file.replace(/\.md$/, '');
+        const id = idFromFilename(file);
 
         tasks.push({
           id,

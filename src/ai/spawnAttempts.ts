@@ -1,5 +1,6 @@
 import type { SpawnSyncOptionsWithStringEncoding } from 'node:child_process';
-import { shouldRetryAgentCliAttempt, spawnCommandAsync, type SpawnAsyncOptions } from '../platform';
+import { shouldRetryAgentCliAttempt, type SpawnAsyncOptions } from '../platform';
+import { spawnAgent } from '../isolation';
 
 export interface SpawnAttemptResult {
   status: number | null;
@@ -9,7 +10,10 @@ export interface SpawnAttemptResult {
   error?: Error;
 }
 
-type SpawnOptions = SpawnAsyncOptions & Pick<SpawnSyncOptionsWithStringEncoding, 'cwd' | 'env' | 'input' | 'timeout' | 'encoding'>;
+type SpawnOptions = SpawnAsyncOptions & Pick<SpawnSyncOptionsWithStringEncoding, 'cwd' | 'env' | 'input' | 'timeout' | 'encoding'> & {
+    /** Paths outside the repository the agent must read; only used in isolation mode. */
+    mounts?: string[];
+  };
 
 export async function runSpawnAttempts(
   command: string,
@@ -25,7 +29,7 @@ export async function runSpawnAttempts(
     // Always async: spawnSync only kills the direct child on timeout and then waits
     // for the output pipes to close, which never happens if a grandchild (e.g. a jest
     // run started by the agent) is still alive — that hung whole runs for hours.
-    const result = await spawnCommandAsync(command, attempts[i], options);
+    const result = await spawnAgent(command, attempts[i], options);
 
     if (result.aborted) {
       return result;
