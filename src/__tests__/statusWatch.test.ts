@@ -292,3 +292,20 @@ describe('runRunnerWithStatusWatch', () => {
     assert.ok(receivedOptions?.signal instanceof AbortSignal);
   });
 });
+
+describe('wildcard tag', () => {
+  it('keeps a task active when the configured tag is *', async () => {
+    const provider: TaskProvider = {
+      fetchTasks: async () => [],
+      fetchTasksByStatus: async () => [],
+      fetchTaskById: async () => ({ ...makeTask('in progress'), tags: [] }),
+      postComment: async () => {},
+      getComments: async () => [],
+      updateStatus: async () => {},
+      createTask: async () => ({ id: 'x', url: '' }),
+    };
+
+    const result = await checkImplementationStillActive(provider, 'task-1', makeConfig({ clickupTag: '*' }));
+    assert.deepEqual(result, { active: true });
+  });
+});
