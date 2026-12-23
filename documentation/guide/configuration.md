@@ -25,6 +25,8 @@ CLICKUP_TAG=my-project
 2. Local `.env.aidev` values
 3. `AIDEV_ENV_EXTEND` file values (global base)
 
+Exports are picked up even when aidev is started without your shell, for example from cron. aidev reads `~/.zprofile` and `~/.zshrc` on macOS (from `ZDOTDIR` if set), and `~/.profile`, `~/.bash_profile` and `~/.bashrc` on Linux. A variable that is already set in the environment is left as it is.
+
 `AIDEV_ENV_EXTEND` can be set in two ways:
 
 - **Per-project** — add `AIDEV_ENV_EXTEND=/path/to/file` inside `.env.aidev`

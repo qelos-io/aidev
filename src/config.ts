@@ -23,24 +23,51 @@ export function mergeNullDelimited(stdout: string): void {
   }
 }
 
+/** What each set of profiles exports, so a long run starts that shell only once. */
+const profileEnvCache = new Map<string, string>();
+
+function defaultProfiles(platform: NodeJS.Platform): string[] {
+  const home = os.homedir();
+  // Full paths: these reach the shell as arguments, where `~` is not expanded.
+  return platform === 'darwin'
+    ? ['.zprofile', '.zshrc'].map((f) => path.join(process.env.ZDOTDIR || home, f))
+    : ['.profile', '.bash_profile', '.bashrc'].map((f) => path.join(home, f));
+}
+
+function readProfileEnv(shell: string, paths: string[]): string {
+  const key = [shell, ...paths].join('\0');
+  const cached = profileEnvCache.get(key);
+  if (cached !== undefined) return cached;
+
+  // Paths are positional args, never interpolated. What a profile prints would
+  // end up inside the environment listing, so it is discarded.
+  const script = 'for f in "$@"; do [ -f "$f" ] && source "$f" >/dev/null 2>&1; done; env -0';
+  // A stock Debian/Ubuntu .bashrc returns at once unless the shell is interactive,
+  // so bash has to be; `+m` keeps it from taking over the terminal.
+  const flags = path.basename(shell) === 'bash' ? ['--norc', '--noprofile', '+m', '-i'] : [];
+  const result = spawnSync(shell, [...flags, '-c', script, '--', ...paths], {
+    encoding: 'utf8',
+    env: process.env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 10_000,
+    killSignal: 'SIGKILL',
+  });
+  const output = result.status === 0 && result.stdout ? result.stdout : '';
+  if (!output) logger.warn(`Could not read environment variables from your shell profile (${shell}).`);
+  profileEnvCache.set(key, output);
+  return output;
+}
+
 // profiles: list of rc file paths to source (injectable for tests; defaults to platform standard files)
 export function sourceShellProfile(profiles?: string[]): void {
   const platform = process.platform;
 
   if (platform === 'darwin' || platform === 'linux') {
-    const shell = platform === 'darwin' ? 'zsh' : (process.env.SHELL || 'bash');
-    const defaultProfiles =
-      platform === 'darwin'
-        ? ['~/.zprofile', '~/.zshrc']
-        : ['~/.profile', '~/.bash_profile', '~/.bashrc'];
-    const paths = profiles ?? defaultProfiles;
-    // Pass paths as positional args — no shell interpolation of path strings
-    const script = 'for f in "$@"; do source "$f" 2>/dev/null; done; env -0';
-    const result = spawnSync(shell, ['-c', script, '--', ...paths], {
-      encoding: 'utf8',
-      env: process.env,
-    });
-    if (result.status === 0 && result.stdout) mergeNullDelimited(result.stdout);
+    const userShell = process.env.SHELL || 'bash';
+    // These files are written for bash or zsh, whatever the login shell is.
+    const shell = platform === 'darwin' ? 'zsh' : /(^|\/)(ba|z)sh$/.test(userShell) ? userShell : 'bash';
+    const paths = (profiles ?? defaultProfiles(platform)).filter((f) => fs.existsSync(f));
+    if (paths.length > 0) mergeNullDelimited(readProfileEnv(shell, paths));
     return;
   }
 
