@@ -199,6 +199,10 @@ export interface Config {
   isolationEnv?: string[];
   /** Pass the task provider settings into the container (env `AIDEV_ISOLATION_PROVIDER_ACCESS`, default true). */
   isolationProviderAccess?: boolean;
+  /** Use the image with a headless browser (env `AIDEV_ISOLATION_BROWSER`, default true). */
+  isolationBrowser?: boolean;
+  /** Hook rtk into the agents to shorten command output (env `AIDEV_ISOLATION_RTK`, default true). */
+  isolationRtk?: boolean;
   /** Extra `docker run` flags, e.g. `--network`, `--memory`. */
   isolationDockerArgs?: string[];
   /** Internal: path to the env file used by loadConfig. Not part of the public config surface. */

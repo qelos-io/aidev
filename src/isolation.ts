@@ -80,7 +80,10 @@ export function aidevContainerEnv(config: Config, hostEnv: NodeJS.ProcessEnv = p
 }
 
 export interface IsolationState {
+  /** The image for anything that is not a particular agent. */
   image: string;
+  /** Published images hold one agent each; unset when one image holds them all. */
+  agentImages?: Partial<Record<AgentName, string>>;
   /** Directories mounted read-write at their host paths. */
   roots: string[];
   /** Paths mounted read-only on top of the roots. */
@@ -232,7 +235,7 @@ export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): 
   };
   for (const key of Object.keys(forwarded)) args.push('-e', key);
 
-  args.push(...iso.extraDockerArgs, iso.image, command, ...commandArgs);
+  args.push(...iso.extraDockerArgs, (agent && iso.agentImages?.[agent]) || iso.image, command, ...commandArgs);
   return { args, env: { ...hostEnv, ...forwarded }, name };
 }
 
@@ -310,6 +313,7 @@ export function planBuild(config: Config, cwd = process.cwd()): { image: string;
   const values: Record<string, string> = {
     AIDEV_AGENTS: configuredAgents(config).join(' '),
     AIDEV_VERSION: aidevVersion(),
+    AIDEV_BROWSER: String(config.isolationBrowser !== false),
   };
   const hash = crypto
     .createHash('sha256')
@@ -363,6 +367,41 @@ function buildImage(config: Config, fresh: boolean): string {
   return plan.image;
 }
 
+/** `<version>[-slim][-<agent>]`; without an agent it is the image holding all of them. */
+export function publishedImage(config: Config, agent?: AgentName): string {
+  const slim = config.isolationBrowser === false ? '-slim' : '';
+  return `${PUBLISHED_IMAGE}:${aidevVersion()}${slim}${agent ? `-${agent}` : ''}`;
+}
+
+/**
+ * The images for the agents in `AGENTS`: one published image per agent, so only
+ * those listed are downloaded. A custom image or Dockerfile holds them all, and so
+ * does the local build used when a published one cannot be pulled.
+ */
+export function ensureImages(
+  config: Config,
+  refresh = false,
+): { image: string; agentImages: Partial<Record<AgentName, string>> } {
+  // In priority order: the first one is also the default image.
+  const agents = [...new Set(config.agents)].filter((a) => ISOLATED_AGENTS[a]);
+  if (config.isolationImage || config.isolationDockerfile || agents.length === 0) {
+    return { image: ensureImage(config, refresh), agentImages: {} };
+  }
+
+  assertDockerReady();
+  const agentImages: Partial<Record<AgentName, string>> = {};
+  for (const agent of agents) {
+    const ref = publishedImage(config, agent);
+    if ((!refresh && hasImage(ref)) || pullImage(ref)) {
+      agentImages[agent] = ref;
+      continue;
+    }
+    logger.warn(`Could not pull ${ref} — building one image with your agents locally instead.`);
+    return { image: buildImage(config, refresh), agentImages: {} };
+  }
+  return { image: agentImages[agents[0]]!, agentImages };
+}
+
 /**
  * Returns the image to run agents in: the configured one, a build of the
  * configured Dockerfile, or else the published image for this aidev version
@@ -379,7 +418,7 @@ export function ensureImage(config: Config, refresh = false): string {
   }
   if (config.isolationDockerfile) return buildImage(config, refresh);
 
-  const published = `${PUBLISHED_IMAGE}:${aidevVersion()}`;
+  const published = publishedImage(config);
   if (!refresh && hasImage(published)) return published;
   if (pullImage(published)) return published;
   logger.warn(`Could not pull ${published} — building the image locally instead.`);
@@ -413,7 +452,9 @@ function preparePasswd(iso: IsolationState): string | undefined {
 
 /** Image plus everything needed to start containers from it. */
 export function prepareIsolation(config: Config, cwd = process.cwd()): IsolationState {
-  const iso = createIsolationState(config, ensureImage(config), cwd);
+  const { image, agentImages } = ensureImages(config);
+  const iso = createIsolationState(config, image, cwd);
+  iso.agentImages = agentImages;
   iso.passwdFile = preparePasswd(iso);
   return iso;
 }
@@ -489,6 +530,41 @@ function seedAntigravitySettings(homeDir: string): void {
   fs.writeFileSync(file, JSON.stringify({ modelProvider: 'gemini' }, null, 2) + '\n', 'utf8');
 }
 
+/** How `rtk init` is told about each agent it can hook. Devin and Aider are not supported by rtk. */
+const RTK_AGENTS: Partial<Record<AgentName, string[]>> = {
+  antigravity: ['--agent', 'antigravity'],
+  claude: [],
+  codex: ['--codex'],
+  cursor: ['--agent', 'cursor'],
+  opencode: ['--opencode'],
+};
+
+/** `rtk init` invocations that add (or remove) its hooks for the configured agents. */
+export function planRtk(agents: AgentName[], enabled: boolean): string[][] {
+  return agents
+    .filter((agent) => RTK_AGENTS[agent])
+    .map((agent) => {
+      const flags = ['init', '-g', ...RTK_AGENTS[agent]!];
+      if (!enabled) return [...flags, '--uninstall'];
+      // Codex writes its own files and has no settings file to patch.
+      return agent === 'codex' ? flags : [...flags, '--auto-patch'];
+    });
+}
+
+/**
+ * Hooks rtk into the agents so command output is shortened before they read it.
+ * It only writes to the container HOME. A failure costs tokens, not the run.
+ */
+function setupRtk(iso: IsolationState, agents: AgentName[], enabled: boolean): void {
+  for (const args of planRtk(agents, enabled)) {
+    const run = buildDockerRun(iso, { command: 'rtk', commandArgs: args, cwd: process.cwd() });
+    const res = spawnSync('docker', run.args, { encoding: 'utf8', env: run.env, input: '', timeout: 120_000 });
+    if (res.status !== 0) {
+      logger.warn(`Isolation: \`rtk ${args.join(' ')}\` failed: ${(res.stderr || res.error?.message || '').trim()}`);
+    }
+  }
+}
+
 /**
  * Activates (or clears) isolation for this process. Throws when isolation is
  * enabled but cannot be provided.
@@ -499,7 +575,13 @@ export function setupIsolation(config: Config): IsolationState | null {
   const next = prepareIsolation(config);
   const { image } = next;
   const agents = configuredAgents(config);
-  next.bins = findBins(image, agents.flatMap((a) => ISOLATED_AGENTS[a]!.bins));
+  const wanted = new Map<string, string[]>([[image, ['rtk']]]);
+  for (const agent of agents) {
+    const ref = next.agentImages?.[agent] ?? image;
+    wanted.set(ref, [...(wanted.get(ref) ?? []), ...ISOLATED_AGENTS[agent]!.bins]);
+  }
+  next.bins = new Set([...wanted].flatMap(([ref, bins]) => [...findBins(ref, bins)]));
+  if (next.bins.has('rtk')) setupRtk(next, agents, config.isolationRtk !== false);
 
   const agentEnv = getUserShellEnv();
   for (const agent of agents) {
@@ -522,6 +604,6 @@ export function setupIsolation(config: Config): IsolationState | null {
   }
 
   state = next;
-  logger.info(`Isolation mode: agents run in Docker image ${image}`);
+  logger.info(`Isolation mode: agents run in Docker image ${[...wanted.keys()].join(', ')}`);
   return state;
 }

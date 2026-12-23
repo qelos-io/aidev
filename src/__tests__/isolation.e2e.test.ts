@@ -14,7 +14,7 @@ import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { prepareIsolation, setIsolationState, spawnAgent, type IsolationState } from '../isolation';
+import { planRtk, prepareIsolation, setIsolationState, spawnAgent, type IsolationState } from '../isolation';
 import type { Config } from '../types';
 
 const image = process.env.AIDEV_E2E_IMAGE;
@@ -150,5 +150,57 @@ describe('isolation mode in a real container', { skip: !image }, () => {
     assert.equal(res.aborted, true);
     const ps = spawnSync('docker', ['ps', '-aq', '--filter', `name=aidev-iso-${process.pid}-`], { encoding: 'utf8' });
     assert.equal(ps.stdout.trim(), '');
+  });
+
+  it('has the command line tools agents expect', async () => {
+    const tools = 'rtk jq rg fd git curl wget zip unzip sqlite3 make g++ python3 pip3 tree file lsof patch pnpm yarn';
+    const res = await inContainer(`for t in ${tools}; do command -v $t >/dev/null || echo "missing $t"; done`);
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.trim(), '');
+  });
+
+  // Runs with every capability dropped and the host user's uid, like a real agent.
+  it('drives a headless browser with Playwright', async (t) => {
+    const variant = await inContainer('echo "$PLAYWRIGHT_BROWSERS_PATH"');
+    if (!variant.stdout.trim()) return t.skip('image built without the browser');
+    fs.writeFileSync(
+      path.join(repo, 'browse.js'),
+      `const { chromium } = require('playwright');
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage();
+  await page.setContent('<h1>rendered in the container</h1>');
+  console.log(await page.textContent('h1'));
+  await page.screenshot({ path: 'shot.png' });
+  await browser.close();
+})();
+`,
+    );
+    const res = await inContainer('node browse.js && "$PUPPETEER_EXECUTABLE_PATH" --version');
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /rendered in the container/);
+    assert.match(res.stdout, /Chrom/);
+    // Puppeteer asks for Chromium's sandbox by default, which cannot start here.
+    const launch = await inContainer(
+      '"$PUPPETEER_EXECUTABLE_PATH" --headless --dump-dom "data:text/html,<h1>via the wrapper</h1>"',
+    );
+    assert.equal(launch.status, 0, launch.stderr);
+    assert.match(launch.stdout, /via the wrapper/);
+    assert.ok(fs.statSync(path.join(repo, 'shot.png')).size > 0);
+  });
+
+  it('hooks rtk into an agent in the container HOME, and removes it again', async () => {
+    for (const args of planRtk(['claude'], true)) {
+      const res = await spawnAgent('rtk', args, { cwd: repo, env: process.env });
+      assert.equal(res.status, 0, res.stderr);
+    }
+    const settings = path.join(iso.homeDir, '.claude', 'settings.json');
+    assert.match(fs.readFileSync(settings, 'utf8'), /rtk hook claude/);
+
+    for (const args of planRtk(['claude'], false)) {
+      const res = await spawnAgent('rtk', args, { cwd: repo, env: process.env });
+      assert.equal(res.status, 0, res.stderr);
+    }
+    assert.doesNotMatch(fs.readFileSync(settings, 'utf8'), /rtk hook claude/);
   });
 });

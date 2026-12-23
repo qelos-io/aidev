@@ -19,6 +19,8 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/qelos-io/aidev-isolation
+  # Every agent gets its own image, and the tags without a name hold all of them.
+  AGENTS: aider antigravity claude codex cursor devin opencode
 
 jobs:
   version:
@@ -64,7 +66,7 @@ jobs:
           ref: ${{ needs.version.outputs.ref }}
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
       - name: Pack aidev from this tag
         run: |
@@ -72,22 +74,34 @@ jobs:
           npm run build
           mkdir -p image-context
           npm pack --ignore-scripts --pack-destination image-context
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: image-context
-          file: docker/Dockerfile
-          build-args: |
-            AIDEV_AGENTS=aider antigravity claude codex cursor devin opencode
-          push: true
-          no-cache: true
-          provenance: false
-          tags: ${{ env.IMAGE }}:${{ needs.version.outputs.version }}-${{ matrix.arch }}
+      # One builder for every image, so they share the base and browser layers: a
+      # user with two agents downloads those once. `--no-cache` only on the first
+      # build of each, which is what picks up newer packages and agent CLIs.
+      - name: Build and push each image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          build() { # <tag suffix> <browser> <agents> [extra flags]
+            suffix="$1" browser="$2" list="$3"; shift 3
+            docker buildx build --push --provenance=false -f docker/Dockerfile \
+              --build-arg AIDEV_BROWSER="$browser" --build-arg AIDEV_AGENTS="$list" \
+              -t "$IMAGE:$VERSION$suffix-$ARCH" "$@" image-context
+          }
+          build -slim false "$AGENTS" --no-cache
+          build "" true "$AGENTS" --no-cache-filter browser-true
+          for agent in $AGENTS; do
+            build "-slim-$agent" false "$agent"
+            build "-$agent" true "$agent"
+          done
 
   manifest:
     needs: [version, build]
@@ -103,6 +117,12 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          docker buildx imagetools create \
-            -t "$IMAGE:$VERSION" -t "$IMAGE:latest" \
-            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          for variant in "" -slim; do
+            for agent in all $AGENTS; do
+              tag="$variant-$agent"
+              [ "$agent" = all ] && tag="$variant"
+              docker buildx imagetools create \
+                -t "$IMAGE:$VERSION$tag" -t "$IMAGE:latest$tag" \
+                "$IMAGE:$VERSION$tag-amd64" "$IMAGE:$VERSION$tag-arm64"
+            done
+          done

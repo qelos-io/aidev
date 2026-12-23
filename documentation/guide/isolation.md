@@ -44,7 +44,45 @@ If isolation is enabled and Docker or the image is unavailable, the run fails. a
 
 ## What is in the image
 
-Node.js 22, git, ripgrep, `aidev`, `better-mcp` and the agent CLIs.
+- `aidev`, `better-mcp` and the agent CLIs.
+- Node.js 26 with `npm`, `pnpm` and `yarn`, and Python 3 with `pip` and `venv`.
+- `git`, `curl`, `wget`, `jq`, `ripgrep` (`rg`), `fd`, `tree`, `file`, `less`, `lsof`, `patch`, `zip`, `unzip`, `sqlite3`.
+- `make` and a C/C++ compiler, for packages that build native modules.
+- A headless Chromium, with Playwright (not in the [slim image](#the-slim-image)).
+- [`rtk`](https://github.com/rtk-ai/rtk) (the Apache-2.0 `oss` build).
+
+### The slim image
+
+The browser is the largest part of the image. If your agents don't need it, set:
+
+```bash
+AIDEV_ISOLATION_BROWSER=false
+```
+
+aidev then uses the `-slim` tags, which are the same images without Chromium and Playwright.
+
+### Saving tokens with rtk
+
+`rtk` shortens the output of commands such as `git status` or `npm test` before the agent reads it. At the start of a run aidev hooks it into `claude`, `codex`, `cursor`, `opencode` and `antigravity`; `devin` and `aider` are not supported by rtk. Only the container's `HOME` is changed, and rtk telemetry is off.
+
+Codex asks you to trust a new hook before running it, so there it may only follow the instructions rtk adds to its global `AGENTS.md`.
+
+Set `AIDEV_ISOLATION_RTK=false` to remove the hooks, for example when an agent needs full command output.
+
+### Using the browser
+
+Agents can write scripts that `require('playwright')` without installing anything in your project:
+
+```js
+const { chromium } = require('playwright');
+const browser = await chromium.launch();
+```
+
+Puppeteer installed in your project uses the same Chromium, through `PUPPETEER_EXECUTABLE_PATH`. Use CommonJS `require`: an ES module `import` only finds packages installed in the project.
+
+If your project pins its own Playwright version, run `npx playwright install chromium` inside the container. The download is lost when the container exits unless you point `PLAYWRIGHT_BROWSERS_PATH` somewhere in the repository or `HOME`.
+
+The browser can reach a server the agent starts inside the container at `localhost`. Use `host.docker.internal` for one running on your machine.
 
 `anthropic-sdk` runs inside the aidev process itself, so it cannot be isolated and is disabled in this mode. Use `claude` instead.
 
@@ -78,7 +116,7 @@ aidev isolation clean             # delete this project's container HOME
 Open a shell in the container and use the agent's own login command:
 
 ```bash
-aidev isolation shell
+aidev isolation shell claude   # the image of that agent; defaults to the first in AGENTS
 ```
 
 | Agent | Command inside the shell |
@@ -170,13 +208,15 @@ The rest of your filesystem is not mounted. Containers run as your user, with al
 | `AIDEV_ISOLATION` | `false` | Run agent CLIs in Docker |
 | `AIDEV_ISOLATION_IMAGE` | published image | Use this image instead of building one |
 | `AIDEV_ISOLATION_DOCKERFILE` | bundled | Build this Dockerfile instead (its folder is the build context) |
+| `AIDEV_ISOLATION_BROWSER` | `true` | Use the image with a headless browser; `false` picks `-slim` |
+| `AIDEV_ISOLATION_RTK` | `true` | Hook rtk into the agents to shorten command output |
 | `AIDEV_ISOLATION_PROVIDER_ACCESS` | `true` | Pass the task provider settings into containers |
 | `AIDEV_ISOLATION_ENV` | none | Comma-separated extra variables to pass into containers |
 | `AIDEV_ISOLATION_DOCKER_ARGS` | none | Extra `docker run` flags, split on spaces |
 
 ## Image
 
-aidev uses `ghcr.io/qelos-io/aidev-isolation:<aidev version>`, which contains every supported agent CLI for amd64 and arm64. If that tag cannot be pulled, aidev builds the bundled [`docker/Dockerfile`](https://github.com/qelos-io/aidev/blob/main/docker/Dockerfile) locally with only the agents in `AGENTS`, which takes a few minutes.
+aidev uses one published image per agent in `AGENTS`, `ghcr.io/qelos-io/aidev-isolation:<aidev version>-<agent>` (`-slim-<agent>` without the browser), for amd64 and arm64. Only the agents you list are downloaded, and their images share the base and browser layers. The tags without an agent name hold all of them, for `AIDEV_ISOLATION_IMAGE` or your own `FROM`. If that tag cannot be pulled, aidev builds the bundled [`docker/Dockerfile`](https://github.com/qelos-io/aidev/blob/main/docker/Dockerfile) locally with only the agents in `AGENTS`, which takes a few minutes.
 
 The published tag is rebuilt weekly with newer agent CLIs. Your local copy is kept until you fetch again:
 
