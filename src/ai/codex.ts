@@ -37,14 +37,17 @@ export class CodexRunner implements AIRunner {
     // Codex generates its own session ids; a follow-up resumes the most recent
     // session (`codex exec resume --last`).
     // `-c approval_policy` rather than `--ask-for-approval`, which newer `codex exec` rejects.
+    const model = (process.env.CODEX_MODEL || '').trim();
+    const modelArgs = model ? ['--model', model] : [];
     const args = options?.session?.resume
       // `resume` has no --sandbox flag, so the isolated case overrides the config instead.
-      ? ['exec', 'resume', ...(isolated ? ['-c', 'sandbox_mode="danger-full-access"'] : []), '--last', fullPrompt]
+      ? ['exec', 'resume', ...(isolated ? ['-c', 'sandbox_mode="danger-full-access"'] : []), ...modelArgs, '--last', fullPrompt]
       : [
           'exec',
           '-c', 'approval_policy="never"',
           '--sandbox', sandbox,
           '--cd', cwd,
+          ...modelArgs,
           fullPrompt,
         ];
 

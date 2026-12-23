@@ -9,6 +9,7 @@ import { logger } from './logger';
 import { readLock, isProcessAlive } from './lockfile';
 import { isAncestorPid } from './processTree';
 import { requestConfig } from './ipc';
+import { CREDENTIAL_GROUPS, ISOLATED_AGENTS } from './isolationAgents';
 
 export function mergeNullDelimited(stdout: string): void {
   for (const entry of stdout.split('\0')) {
@@ -107,6 +108,44 @@ export function applyEnvFiles(localPath: string | undefined, envExtend?: string)
   }
 }
 
+function parseEnvFile(file: string): Record<string, string> {
+  return file && fs.existsSync(file) ? dotenv.parse(fs.readFileSync(file, 'utf8')) : {};
+}
+
+const isOn = (value: string | undefined) => ['true', '1', 'yes', 'docker'].includes((value || '').trim().toLowerCase());
+
+/**
+ * In isolation mode the env files decide which agent credentials, models and
+ * isolation settings are used, over anything the shell exports: a key added to a
+ * shell profile later must not end up paying for this project's runs.
+ */
+export function applyIsolationPrecedence(localPath: string | undefined, envExtend?: string): void {
+  // Inside the container the host already applied this.
+  if (process.env.AIDEV_IN_CONTAINER) return;
+
+  const local = parseEnvFile(localPath || '');
+  const rawExtend = local.AIDEV_ENV_EXTEND || envExtend || '';
+  const base = localPath ? path.dirname(localPath) : process.cwd();
+  const extended = parseEnvFile(rawExtend ? resolveEnvPath(rawExtend, base) : '');
+  const files = Object.fromEntries(Object.entries({ ...extended, ...local }).filter(([, value]) => value !== ''));
+
+  if (!isOn(files.AIDEV_ISOLATION) && !isOn(process.env.AIDEV_ISOLATION)) return;
+
+  const agentKeys = new Set(Object.values(ISOLATED_AGENTS).flatMap((spec) => [...spec!.env, ...spec!.auth]));
+  const passThrough = (files.AIDEV_ISOLATION_ENV || process.env.AIDEV_ISOLATION_ENV || '').split(',');
+  for (const name of passThrough) agentKeys.add(name.trim());
+
+  for (const [key, value] of Object.entries(files)) {
+    if (agentKeys.has(key) || key.endsWith('_MODEL') || key.startsWith('AIDEV_ISOLATION') || key === 'AIDEV_STRICT_MODEL') {
+      process.env[key] = value;
+    }
+  }
+  for (const group of CREDENTIAL_GROUPS) {
+    if (!group.some((key) => key in files)) continue;
+    for (const key of group) if (!(key in files)) delete process.env[key];
+  }
+}
+
 /** All keys declared in the local env file and its AIDEV_ENV_EXTEND target. */
 export function envFileKeys(localPath: string): string[] {
   if (!localPath || !fs.existsSync(localPath)) return [];
@@ -176,6 +215,7 @@ export function loadConfig(customEnvPath?: string): Config {
     fs.existsSync(envPath) ? envPath : undefined,
     process.env.AIDEV_ENV_EXTEND
   );
+  applyIsolationPrecedence(fs.existsSync(envPath) ? envPath : undefined, process.env.AIDEV_ENV_EXTEND);
 
   const provider = (process.env.PROVIDER || 'clickup').toLowerCase();
 

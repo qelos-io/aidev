@@ -66,6 +66,22 @@
         />
       </header>
 
+      <div v-if="run.running && route.path !== '/run'" class="runbar" role="status">
+        <UIcon name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+        <span class="runbar-text">
+          <strong>aidev is working</strong>
+          <span v-if="run.taskId"> on task {{ run.taskId }}</span>
+          <span v-else-if="run.source === 'external'"> (started by the schedule or a terminal)</span>
+        </span>
+        <UButton size="sm" color="neutral" variant="ghost" :to="runLink">
+          {{ run.source === 'external' ? 'Open log' : 'View' }}
+        </UButton>
+        <UButton v-if="run.source === 'dashboard'" size="sm" color="error" variant="soft" icon="i-lucide-square" :loading="stopping" :disabled="stopping" @click="stopRun">
+          Stop
+        </UButton>
+      </div>
+      <p v-if="stopError" class="runbar-error" role="alert">{{ stopError }}</p>
+
       <main class="content">
         <div class="content-inner">
           <slot />
@@ -115,13 +131,24 @@
 
 <script setup lang="ts">
 import { clearApiToken } from '~/composables/useApi';
+import { useRunStatus } from '~/composables/useRunStatus';
 
 interface NavItem { to: string; label: string; hint: string; icon: string; keywords?: string[] }
 
 const router = useRouter();
+const route = useRoute();
 const config = useRuntimeConfig();
 const cwd = computed(() => (config.public.aidevCwd as string) || '');
 const projectName = computed(() => cwd.value.split(/[\\/]/).filter(Boolean).pop() || 'Current folder');
+
+const { state: run, stopping, stopError, refresh: refreshRun, stop: stopRun } = useRunStatus();
+const runLink = computed(() => (run.value.source === 'external' ? '/logs' : run.value.taskId ? '/tasks' : '/run'));
+let runTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  void refreshRun();
+  runTimer = setInterval(() => void refreshRun(), 5000);
+});
+onBeforeUnmount(() => clearInterval(runTimer));
 
 const drawerOpen = ref(false);
 const paletteOpen = ref(false);
@@ -314,6 +341,22 @@ function logout() {
   min-width: 0;
 }
 
+.runbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  margin: 0 1.5rem 0.5rem;
+  padding: 0.375rem 0.5rem 0.375rem 0.875rem;
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in oklch, var(--ui-primary) 35%, transparent);
+  background: color-mix(in oklch, var(--ui-primary) 10%, var(--ui-bg));
+  color: var(--ui-text-highlighted);
+  font-size: 0.875rem;
+}
+.runbar-text { flex: 1; min-width: 0; }
+.runbar-error { margin: 0 1.5rem 0.5rem; font-size: 0.875rem; color: var(--wb-bad); }
+
 .content { flex: 1; min-height: 0; overflow-y: auto; padding: 0.5rem 1.5rem 2rem; }
 .content-inner { max-width: 72rem; margin: 0 auto; }
 
@@ -324,5 +367,6 @@ function logout() {
   .topbar { padding: 0.5rem 1rem; }
   .project-path { display: none; }
   .content { padding: 0.5rem 1rem 2rem; }
+  .runbar, .runbar-error { margin-inline: 1rem; }
 }
 </style>

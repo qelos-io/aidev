@@ -1,4 +1,4 @@
-import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult, isStrictModel } from './base';
 import { logger } from '../logger';
 import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -102,12 +102,10 @@ export class ClaudeRunner implements AIRunner {
 
     const promptViaStdin = fullPrompt.length > MAX_PROMPT_ARG_LENGTH;
     const baseArgs = [...(promptViaStdin ? ['-p'] : ['-p', fullPrompt]), '--dangerously-skip-permissions', ...mcpArgs, ...sessionArgs, ...contextArgs];
-    const attempts: string[][] = [
-      [...baseArgs, '--model', model],
-      baseArgs,
-      [...baseArgs, '--reasoning', 'auto'],
-      [...baseArgs, '--model', 'auto'],
-    ];
+    const chosen = [...baseArgs, '--model', model];
+    const attempts: string[][] = isStrictModel()
+      ? [chosen]
+      : [chosen, baseArgs, [...baseArgs, '--reasoning', 'auto'], [...baseArgs, '--model', 'auto']];
 
     const result = await runSpawnAttempts('claude', attempts, {
       encoding: 'utf8',

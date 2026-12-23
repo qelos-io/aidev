@@ -20,6 +20,10 @@
         <h2>{{ banner.title }}</h2>
         <p>{{ banner.detail }}</p>
       </div>
+      <UButton v-if="busyElsewhere && runState.source === 'dashboard'" color="error" variant="soft" icon="i-lucide-square" :loading="stopping" :disabled="stopping" @click="stopOther">
+        Stop
+      </UButton>
+      <UButton v-else-if="busyElsewhere" color="neutral" variant="soft" to="/logs">Open log</UButton>
       <UButton v-if="running" color="error" variant="soft" icon="i-lucide-square" :loading="cancelling" :disabled="cancelling" @click="cancelRun">
         Stop
       </UButton>
@@ -28,7 +32,7 @@
     <section class="panel" aria-labelledby="what-h">
       <h2 id="what-h">What should aidev do?</h2>
       <div class="actions">
-        <button v-for="s in statuses" :key="s.value" type="button" class="action" :disabled="running" @click="startRun(s.value)">
+        <button v-for="s in statuses" :key="s.value" type="button" class="action" :disabled="running || busyElsewhere" @click="startRun(s.value)">
           <UIcon :name="running && activeStatus === s.value ? 'i-lucide-loader-circle' : s.icon" class="action-icon" :class="{ 'animate-spin': running && activeStatus === s.value }" aria-hidden="true" />
           <span class="action-text">
             <span class="action-label">{{ s.label }}</span>
@@ -53,19 +57,13 @@
 </template>
 
 <script setup lang="ts">
-import { useApi } from '~/composables/useApi';
+import { useRunSession, formatDuration, type RunStatus } from '~/composables/useRunSession';
+import { useRunStatus } from '~/composables/useRunStatus';
 
-type RunStatus = 'open' | 'pending' | 'review' | 'all';
-
-interface ExitInfo {
-  code: number | null;
-  signal: string | null;
-  durationMs: number;
-}
-
-const TOKEN_KEY = 'aidev-ui-token';
-
-const api = useApi();
+const { lines, running, cancelling, activeStatus, lastExit, error, startRun, cancelRun } = useRunSession();
+const { state: runState, stopping, stop: stopOther } = useRunStatus();
+// A run this page isn't streaming: started before a reload, or from a task, terminal or schedule.
+const busyElsewhere = computed(() => runState.value.running && !running.value);
 const route = useRoute();
 const runtime = useRuntimeConfig();
 const cwd = computed(() => runtime.public.aidevCwd as string);
@@ -79,15 +77,13 @@ const statuses: { value: RunStatus; label: string; hint: string; icon: string }[
 ];
 const activeLabel = computed(() => statuses.find((s) => s.value === activeStatus.value)?.label ?? 'aidev');
 
-const lines = ref<string[]>([]);
-const running = ref(false);
-const cancelling = ref(false);
-const activeStatus = ref<RunStatus | null>(null);
-const lastExit = ref<ExitInfo | null>(null);
-const error = ref('');
 const viewer = ref<HTMLPreElement | null>(null);
-
-let abort: AbortController | null = null;
+watch(() => lines.value.length, () => nextTick(() => {
+  if (viewer.value) viewer.value.scrollTop = viewer.value.scrollHeight;
+}));
+onMounted(() => nextTick(() => {
+  if (viewer.value) viewer.value.scrollTop = viewer.value.scrollHeight;
+}));
 
 const text = computed(() => lines.value.join('\n'));
 
@@ -103,6 +99,11 @@ const stateKey = computed(() => {
 const banner = computed(() => {
   if (running.value) {
     return { tone: 'running', title: cancelling.value ? 'Stopping…' : `Running: ${activeLabel.value}`, detail: 'aidev is working. You can leave this page open, output appears below as it happens.' };
+  }
+  if (busyElsewhere.value) {
+    return runState.value.source === 'external'
+      ? { tone: 'running', title: 'aidev is already running', detail: 'It was started from a terminal or by the schedule. Follow it in the Activity log.' }
+      : { tone: 'running', title: 'aidev is already running', detail: 'Its output isn\'t shown here. You can stop it, or wait for it to finish.' };
   }
   if (lastExit.value) {
     const { code, signal, durationMs } = lastExit.value;
@@ -122,164 +123,6 @@ async function copyOutput() {
   } catch { /* clipboard unavailable */ }
 }
 
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s - m * 60);
-  return `${m}m ${rem}s`;
-}
-
-function appendLine(prefix: string, line: string) {
-  lines.value.push(prefix ? `${prefix} ${line}` : line);
-  nextTick(() => {
-    const el = viewer.value;
-    if (el) el.scrollTop = el.scrollHeight;
-  });
-}
-
-function handleSseEvent(name: string, data: string) {
-  if (name === 'stdout') {
-    appendLine('', data);
-  } else if (name === 'stderr') {
-    appendLine('[stderr]', data);
-  } else if (name === 'exit') {
-    try {
-      const info = JSON.parse(data) as ExitInfo;
-      lastExit.value = info;
-      const dur = formatDuration(info.durationMs);
-      appendLine(
-        '',
-        `--- exit code ${info.code ?? 'null'}${info.signal ? `, signal ${info.signal}` : ''} (${dur}) ---`,
-      );
-    } catch {
-      appendLine('', `--- exit ${data} ---`);
-    }
-    running.value = false;
-    activeStatus.value = null;
-    cancelling.value = false;
-  } else if (name === 'error') {
-    appendLine('[error]', data || 'unknown error');
-    running.value = false;
-    activeStatus.value = null;
-    cancelling.value = false;
-  }
-}
-
-async function startRun(status: RunStatus) {
-  if (running.value) return;
-  // EventSource only supports GET — and this endpoint is POST (it spawns a
-  // process). So we use fetch + a manual SSE parser, the same pattern used on
-  // the Tasks page for single-task execute.
-  const token = import.meta.client ? localStorage.getItem(TOKEN_KEY) : null;
-  if (!token) {
-    error.value = 'Not authenticated — refresh and log in again.';
-    return;
-  }
-
-  error.value = '';
-  lines.value = [];
-  lastExit.value = null;
-  running.value = true;
-  activeStatus.value = status;
-
-  const ctrl = new AbortController();
-  abort = ctrl;
-
-  try {
-    const res = await fetch('/api/run', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'text/event-stream',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ status }),
-      signal: ctrl.signal,
-    });
-
-    if (!res.ok || !res.body) {
-      // h3 serializes createError() as JSON `{ statusCode, statusMessage, ... }`.
-      // Prefer statusMessage for the inline banner; fall back to raw body so a
-      // non-JSON error (proxy 502, etc.) is still surfaced.
-      const raw = await res.text().catch(() => '');
-      let detail = raw;
-      try {
-        const parsed = JSON.parse(raw) as { statusMessage?: string; message?: string };
-        detail = parsed.statusMessage || parsed.message || raw;
-      } catch {
-        // raw stays as-is.
-      }
-      error.value = `HTTP ${res.status}: ${detail || res.statusText}`;
-      running.value = false;
-      activeStatus.value = null;
-      if (abort === ctrl) abort = null;
-      return;
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buf = '';
-    let eventName = 'message';
-    let dataLines: string[] = [];
-
-    const flushEvent = () => {
-      if (dataLines.length === 0 && eventName === 'message') return;
-      handleSseEvent(eventName, dataLines.join('\n'));
-      eventName = 'message';
-      dataLines = [];
-    };
-
-    // Standard SSE framing: events are separated by a blank line. Each line is
-    // `event: <name>`, `data: <payload>`, or a `:` comment. id/retry ignored.
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let nl = buf.indexOf('\n');
-      while (nl !== -1) {
-        const rawLine = buf.slice(0, nl).replace(/\r$/, '');
-        buf = buf.slice(nl + 1);
-        if (rawLine === '') {
-          flushEvent();
-        } else if (rawLine.startsWith(':')) {
-          // SSE comment — ignore.
-        } else if (rawLine.startsWith('event:')) {
-          eventName = rawLine.slice('event:'.length).trim() || 'message';
-        } else if (rawLine.startsWith('data:')) {
-          dataLines.push(rawLine.slice('data:'.length).replace(/^ /, ''));
-        }
-        nl = buf.indexOf('\n');
-      }
-    }
-    flushEvent();
-  } catch (err) {
-    if ((err as { name?: string })?.name !== 'AbortError') {
-      error.value = err instanceof Error ? err.message : String(err);
-    }
-  } finally {
-    running.value = false;
-    activeStatus.value = null;
-    cancelling.value = false;
-    if (abort === ctrl) abort = null;
-  }
-}
-
-async function cancelRun() {
-  if (!running.value || cancelling.value) return;
-  cancelling.value = true;
-  try {
-    await api('/api/run/cancel', { method: 'POST' });
-    appendLine('', '--- cancel requested (SIGTERM) ---');
-  } catch (err) {
-    cancelling.value = false;
-    error.value = err instanceof Error ? err.message : String(err);
-  }
-  // running/cancelling are cleared by the upcoming `exit` SSE event.
-}
-
 function parseAutorunQuery(value: unknown): RunStatus | null {
   const raw = Array.isArray(value) ? value[0] : value;
   if (typeof raw !== 'string' || !raw) return null;
@@ -289,18 +132,6 @@ function parseAutorunQuery(value: unknown): RunStatus | null {
 onMounted(() => {
   const autorun = parseAutorunQuery(route.query.autorun);
   if (autorun) startRun(autorun);
-});
-
-onBeforeUnmount(() => {
-  // Don't kill the child on nav-away — let the user come back to a still-
-  // streaming run. The server tears it down when the SSE stream closes (i.e.
-  // when the browser disconnects entirely), which doesn't happen on a Vue
-  // route change since we abort the fetch but the server keeps no per-route
-  // session. Aborting here cleans up the client side only.
-  if (abort) {
-    abort.abort();
-    abort = null;
-  }
 });
 </script>
 

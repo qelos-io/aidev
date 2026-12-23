@@ -1,19 +1,24 @@
+import { useApi } from '~/composables/useApi';
+import { useRunStatus } from '~/composables/useRunStatus';
+import { readSse } from '~/utils/sse';
+
 const TOKEN_KEY = 'aidev-ui-token';
 
-export function useTaskExecute(onError: (message: string) => void) {
-  const execLines = ref<string[]>([]);
-  const execRunning = ref(false);
-  let execAbort: AbortController | null = null;
+// Module-level on purpose: closing the task or leaving the page must not lose
+// the output of a run that is still going.
+const execTaskId = ref<string | null>(null);
+const execLines = ref<string[]>([]);
+const execRunning = ref(false);
 
+export function useTaskExecute(onError: (message: string) => void) {
+  const api = useApi();
+  const { refresh } = useRunStatus();
   const execText = computed(() => execLines.value.join('\n'));
 
   function resetExecute() {
-    if (execAbort) {
-      execAbort.abort();
-      execAbort = null;
-    }
+    if (execRunning.value) return;
+    execTaskId.value = null;
     execLines.value = [];
-    execRunning.value = false;
   }
 
   function appendExecLine(prefix: string, line: string) {
@@ -50,11 +55,9 @@ export function useTaskExecute(onError: (message: string) => void) {
       return;
     }
 
+    execTaskId.value = taskId;
     execLines.value = [];
     execRunning.value = true;
-
-    const ctrl = new AbortController();
-    execAbort = ctrl;
 
     try {
       const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/execute`, {
@@ -63,70 +66,30 @@ export function useTaskExecute(onError: (message: string) => void) {
           Authorization: `Bearer ${token}`,
           Accept: 'text/event-stream',
         },
-        signal: ctrl.signal,
       });
 
       if (!res.ok || !res.body) {
         const text = await res.text().catch(() => res.statusText);
         appendExecLine('[error]', `HTTP ${res.status}: ${text || res.statusText}`);
-        execRunning.value = false;
-        if (execAbort === ctrl) execAbort = null;
         return;
       }
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buf = '';
-      let eventName = 'message';
-      let dataLines: string[] = [];
-
-      const flushEvent = () => {
-        if (dataLines.length === 0 && eventName === 'message') return;
-        handleSseEvent(eventName, dataLines.join('\n'));
-        eventName = 'message';
-        dataLines = [];
-      };
-
-      // eslint-disable-next-line no-constant-condition
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl = buf.indexOf('\n');
-        while (nl !== -1) {
-          const rawLine = buf.slice(0, nl).replace(/\r$/, '');
-          buf = buf.slice(nl + 1);
-          if (rawLine === '') {
-            flushEvent();
-          } else if (rawLine.startsWith(':')) {
-            // comment
-          } else if (rawLine.startsWith('event:')) {
-            eventName = rawLine.slice('event:'.length).trim() || 'message';
-          } else if (rawLine.startsWith('data:')) {
-            dataLines.push(rawLine.slice('data:'.length).replace(/^ /, ''));
-          }
-          nl = buf.indexOf('\n');
-        }
-      }
-      flushEvent();
+      void refresh();
+      await readSse(res, handleSseEvent);
     } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError') {
-        appendExecLine('[error]', err instanceof Error ? err.message : String(err));
-      }
+      appendExecLine('[error]', err instanceof Error ? err.message : String(err));
     } finally {
       execRunning.value = false;
-      if (execAbort === ctrl) execAbort = null;
+      void refresh();
     }
   }
 
-  function stopExecute() {
-    if (execAbort) {
-      execAbort.abort();
-      execAbort = null;
-    }
-    if (execRunning.value) {
-      appendExecLine('', '--- cancelled by user ---');
-      execRunning.value = false;
+  async function stopExecute() {
+    try {
+      await api('/api/run/cancel', { method: 'POST' });
+      appendExecLine('', '--- cancel requested ---');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -134,14 +97,8 @@ export function useTaskExecute(onError: (message: string) => void) {
     execLines.value = [];
   }
 
-  onBeforeUnmount(() => {
-    if (execAbort) {
-      execAbort.abort();
-      execAbort = null;
-    }
-  });
-
   return {
+    execTaskId,
     execLines,
     execRunning,
     execText,

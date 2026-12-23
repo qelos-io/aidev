@@ -25,7 +25,7 @@ OPENCODE_MODEL=openrouter/nvidia/nemotron-3.5-lightning:free
 
 `OPENCODE_MODEL` is `openrouter/` followed by the model ID from the OpenRouter model page. Free models change over time and may keep your prompts, so check the model's data policy before using one on private code.
 
-A value exported in your shell wins over `.env.aidev`, which wins over the shared file.
+In isolation mode, agent keys, models (`*_MODEL`) and `AIDEV_ISOLATION*` settings from `.env.aidev` and the shared file win over your shell, so a key exported in your shell profile later does not end up paying for this project. `.env.aidev` wins over the shared file. A key that neither file sets is still taken from the shell. If a file sets one Anthropic or one Codex/OpenAI credential, the shell's other credentials for that vendor are ignored.
 
 **4. Run as usual:**
 
@@ -50,7 +50,7 @@ Node.js 22, git, ripgrep, `aidev`, `better-mcp` and the agent CLIs.
 
 ## Authentication
 
-The container does not see your keychain or your home directory. Give each agent a key in `.env.aidev` (or your shell, or the `AIDEV_ENV_EXTEND` file):
+The container does not see your keychain or your home directory, so a subscription login on your computer (including Claude's) is **not** shared with it. Give each agent a key in `.env.aidev` (or your shell, or the `AIDEV_ENV_EXTEND` file):
 
 | Agent | Variable |
 |---|---|
@@ -62,6 +62,16 @@ The container does not see your keychain or your home directory. Give each agent
 | `opencode`, `aider` | Provider keys: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, ... |
 
 Each container receives only the variables of the agent it runs. A comma-separated `ANTHROPIC_API_KEY` pool is rotated, one key per container.
+
+### Checking and removing logins
+
+```bash
+aidev isolation status            # who can sign in; add -o json for scripts
+aidev isolation logout claude     # or no agent name, for all configured ones
+aidev isolation clean             # delete this project's container HOME
+```
+
+`status` exits with code 1 when any configured agent cannot sign in. It reports a variable as soon as it is set; it does not check that the key is valid. `logout` removes logins stored in the container, not keys in your env files.
 
 ### Logging in instead of using a key
 
@@ -82,6 +92,20 @@ aidev isolation shell
 These options avoid relying on a browser callback to `localhost`, which cannot reach the container. The container's home directory is kept per project under `~/.aidev/isolation/`, so you log in once per project. For `antigravity`, use `GEMINI_API_KEY`.
 
 The shell does not receive agent API keys. It does have your task provider settings, the same as agent containers.
+
+## Models
+
+| Agent | Variable |
+|---|---|
+| `claude` | `CLAUDE_MODEL` |
+| `codex` | `CODEX_MODEL` |
+| `cursor` | `CURSOR_MODEL` (`auto` when unset) |
+| `devin` | `DEVIN_MODEL` |
+| `opencode` | `OPENCODE_MODEL` |
+
+If the chosen Claude model is unavailable, aidev retries with the default model and then `auto`. When someone else pays for the model, set `AIDEV_STRICT_MODEL=true` to fail instead. It also applies to an explicit `CURSOR_MODEL`. A failed agent still hands over to the next one in `AGENTS`, so list only agents you are willing to pay for.
+
+These variables work with and without isolation.
 
 ## Using aidev from inside the container
 

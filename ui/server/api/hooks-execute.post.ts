@@ -1,7 +1,7 @@
 import { defineEventHandler, readBody, createError } from 'h3';
 import * as fs from 'node:fs';
-import * as path from 'node:path';
 import { HOOK_NAMES } from '../../../src/hooksTemplate';
+import { resolveHooksPath } from '../utils/hooksFile';
 
 interface PostBody {
   hookName?: unknown;
@@ -9,10 +9,7 @@ interface PostBody {
 }
 
 export default defineEventHandler(async (event) => {
-  const hooksPath = process.env.AIDEV_HOOKS_PATH;
-  if (!hooksPath) {
-    throw createError({ statusCode: 400, statusMessage: 'AIDEV_HOOKS_PATH not configured' });
-  }
+  const { file: hooksPath } = resolveHooksPath();
 
   const body = await readBody<PostBody>(event);
   if (!body || typeof body.hookName !== 'string') {
@@ -54,16 +51,12 @@ export default defineEventHandler(async (event) => {
 
   try {
     let mod: Record<string, unknown>;
-    const resolved = path.isAbsolute(hooksPath)
-      ? hooksPath
-      : path.resolve(process.cwd(), hooksPath);
-
     // The Nitro server runs as ESM, where `require` and `__filename` don't exist.
     // jiti loads both .ts and .js hooks files (CJS or ESM); moduleCache is off so
     // edits to the hooks file take effect on every execution.
     const { createJiti } = await import('jiti');
     const jiti = createJiti(import.meta.url, { interopDefault: true, moduleCache: false, fsCache: false });
-    mod = (await jiti.import(resolved)) as Record<string, unknown>;
+    mod = (await jiti.import(hooksPath)) as Record<string, unknown>;
 
     const hooks = (mod.default || mod) as Record<string, unknown>;
     const fn = hooks[hookName];

@@ -38,6 +38,7 @@ export function useTasksPage() {
   const createError = ref('');
 
   const {
+    execTaskId,
     execLines,
     execRunning,
     execText,
@@ -66,9 +67,15 @@ export function useTasksPage() {
   });
 
   const runningTaskId = computed(() => {
-    if (execRunning.value && detail.value) return detail.value.task.id;
+    if (execRunning.value) return execTaskId.value;
     return data.value?.activeTaskId ?? null;
   });
+
+  // Run output belongs to one task; other tasks' dialogs don't show it.
+  const execIsOpenTask = computed(() => Boolean(detail.value) && detail.value!.task.id === execTaskId.value);
+  const openExecRunning = computed(() => execRunning.value && execIsOpenTask.value);
+  const openExecLines = computed(() => (execIsOpenTask.value ? execLines.value : []));
+  const openExecText = computed(() => (execIsOpenTask.value ? execText.value : ''));
 
   function syncPollTimer() {
     const shouldPoll = execRunning.value || Boolean(data.value?.activeTaskId);
@@ -286,9 +293,9 @@ export function useTasksPage() {
     commentSaving,
     postComment,
     cwd,
-    execLines,
-    execRunning,
-    execText,
+    execLines: openExecLines,
+    execRunning: openExecRunning,
+    execText: openExecText,
     runExecute,
     stopExecute,
     clearExecLines,

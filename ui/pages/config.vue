@@ -405,6 +405,9 @@ const addAgentItems = computed(() => {
 
 const AGENT_FIELDS: Record<string, FieldDef[]> = {
   claude: [{ key: 'CLAUDE_MODEL', label: 'Model', help: 'Leave blank to let aidev plan with a stronger model and code with a faster one.', placeholder: 'opusplan' }],
+  codex: [{ key: 'CODEX_MODEL', label: 'Model', help: 'Leave blank to use Codex\'s own default.' }],
+  cursor: [{ key: 'CURSOR_MODEL', label: 'Model', help: 'Leave blank to let Cursor choose.', placeholder: 'auto' }],
+  devin: [{ key: 'DEVIN_MODEL', label: 'Model', help: 'Leave blank to use Devin\'s own default.' }],
   'anthropic-sdk': [
     { key: 'ANTHROPIC_API_KEY', label: 'API key', secret: true, help: 'Paste one key, or several separated by commas. aidev rotates through them.' },
     { key: 'ANTHROPIC_MODEL', label: 'Model', placeholder: 'claude-opus-4-6' },
@@ -415,9 +418,6 @@ const AGENT_FIELDS: Record<string, FieldDef[]> = {
     { key: 'OPENCODE_CONFIG_DIR', label: 'Config folder', help: 'Folder holding OpenCode agents, commands and plugins.', placeholder: '/path/to/config-directory' },
     { key: 'OPENCODE_MODEL', label: 'Model', help: 'Written as provider/model.', placeholder: 'anthropic/claude-sonnet-4-6' },
   ],
-  devin: [],
-  cursor: [],
-  codex: [],
   antigravity: [],
 };
 const agentCliHelp: Record<string, string> = {
@@ -539,7 +539,7 @@ let nextAgentUid = 0;
 const agentBlocks = ref<AgentBlock[]>([]);
 const agentTestOptions = computed(() => agentBlocks.value.map((b) => ({ label: AGENT_LABELS[b.type] ?? b.type, value: b.type })));
 
-const KNOWN_AI_KEYS = ['AGENTS', 'CLAUDE_MODEL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_SDK_MAX_RETRIES'];
+const KNOWN_AI_KEYS = ['AGENTS', 'CLAUDE_MODEL', 'CODEX_MODEL', 'CURSOR_MODEL', 'DEVIN_MODEL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_SDK_MAX_RETRIES'];
 const allSchemaFields = computed(() => FIELD_SECTIONS.flatMap((s) => (s.groups ?? []).flatMap((g) => g.fields)));
 
 const managedKeys = computed(() => {

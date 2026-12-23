@@ -1,4 +1,4 @@
-import { cpSync, existsSync, lstatSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
@@ -57,6 +57,25 @@ export default defineNuxtConfig({
           // Replace a partial traced copy with the complete package.
           rmSync(dest, { recursive: true, force: true });
           cpSync(src, dest, { recursive: true });
+        }
+
+        // Some packages need their own, newer `entities` (parse5, used by the
+        // HTML sanitizer). Nitro links these with a symlink or drops them, and
+        // npm does not publish symlinks, so copy them as real files too.
+        const rootModules = join(nitro.options.rootDir, 'node_modules');
+        const serverModules = join(nitro.options.output.serverDir, 'node_modules');
+        for (const entry of readdirSync(serverModules)) {
+          if (entry.startsWith('.')) continue;
+          const names = entry.startsWith('@')
+            ? readdirSync(join(serverModules, entry)).map((name) => join(entry, name))
+            : [entry];
+          for (const name of names) {
+            const src = join(rootModules, name, 'node_modules', 'entities');
+            if (!existsSync(src)) continue;
+            const dest = join(serverModules, name, 'node_modules', 'entities');
+            rmSync(dest, { recursive: true, force: true });
+            cpSync(src, dest, { recursive: true });
+          }
         }
       },
     },
