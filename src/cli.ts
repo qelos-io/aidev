@@ -23,6 +23,7 @@ import {
 import { helpCommand } from './commands/help';
 import { stopCommand } from './commands/stop';
 import { uiCommand } from './commands/ui';
+import { isolationShellCommand, isolationUpdateCommand } from './commands/isolation';
 import { loadConfigWithInheritance } from './config';
 import { buildConsultProviderConfig, buildNonCodeProviderConfig } from './providerViews';
 import { createProvider, TaskProvider } from './providers';
@@ -191,6 +192,27 @@ program
       process.exit(1);
     }
   });
+
+const isolation = program
+  .command('isolation')
+  .description('Manage the Docker container agents run in when AIDEV_ISOLATION is enabled');
+
+for (const [name, description, action] of [
+  ['update', 'Pull or rebuild the isolation image to get newer agent CLIs', isolationUpdateCommand],
+  ['shell', 'Open a shell in the agent container (e.g. to log an agent in)', isolationShellCommand],
+] as const) {
+  isolation
+    .command(name)
+    .description(description)
+    .action(async () => {
+      try {
+        await action(program.opts<{ env?: string }>().env);
+      } catch (err) {
+        logger.error(String(err));
+        process.exit(1);
+      }
+    });
+}
 
 program
   .command('stop')

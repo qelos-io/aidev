@@ -3,15 +3,17 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
-import { commandExists, getUserShellEnv } from '../platform';
+import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
+import { getAssetDirs, getExtraContextDirs } from './skillsContext';
+import { agentCommandExists } from '../isolation';
 
 export class DevinRunner implements AIRunner {
   readonly name = 'devin';
   readonly supportsSessions = true;
 
   isAvailable(): boolean {
-    return commandExists('devin');
+    return agentCommandExists('devin');
   }
 
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
@@ -45,6 +47,7 @@ async function runViaCli(fullPrompt: string, options?: AIRunOptions): Promise<AI
       cwd,
       env: getUserShellEnv(),
       signal: options?.signal,
+      mounts: [...getExtraContextDirs(options?.extraContext), ...getAssetDirs(options?.assetDirs), promptFile],
     }, () => false);
 
     if (result.aborted) {

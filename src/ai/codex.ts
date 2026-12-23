@@ -1,8 +1,10 @@
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
-import { commandExists, getUserShellEnv } from '../platform';
+import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
-import { withSkillsHint } from './skillsContext';
+import { agentCommandExists, getIsolationState } from '../isolation';
+import { getMcpState } from '../mcp';
+import { withSkillsHint, getAssetDirs, getExtraContextDirs } from './skillsContext';
 
 /**
  * OpenAI Codex CLI runner. Uses `codex exec` for non-interactive agent runs.
@@ -16,7 +18,7 @@ export class CodexRunner implements AIRunner {
   readonly supportsExternalContext = true;
 
   isAvailable(): boolean {
-    return commandExists('codex');
+    return agentCommandExists('codex');
   }
 
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
@@ -29,17 +31,27 @@ export class CodexRunner implements AIRunner {
     logger.debug(`Prompt: ${fullPrompt.slice(0, 200)}...`);
 
     const cwd = options?.cwd ?? process.cwd();
+    // Codex's own sandbox cannot start inside Docker, where the container is the sandbox.
+    const isolated = getIsolationState() !== null;
+    const sandbox = isolated ? 'danger-full-access' : 'workspace-write';
     // Codex generates its own session ids; a follow-up resumes the most recent
     // session (`codex exec resume --last`).
+    // `-c approval_policy` rather than `--ask-for-approval`, which newer `codex exec` rejects.
     const args = options?.session?.resume
-      ? ['exec', 'resume', '--last', fullPrompt]
+      // `resume` has no --sandbox flag, so the isolated case overrides the config instead.
+      ? ['exec', 'resume', ...(isolated ? ['-c', 'sandbox_mode="danger-full-access"'] : []), '--last', fullPrompt]
       : [
           'exec',
-          '--ask-for-approval', 'never',
-          '--sandbox', 'workspace-write',
+          '-c', 'approval_policy="never"',
+          '--sandbox', sandbox,
           '--cd', cwd,
           fullPrompt,
         ];
+
+    // The container HOME has no trust record, and codex skips project MCP config without one.
+    if (isolated && getMcpState()) {
+      args.splice(1, 0, '-c', `projects.${JSON.stringify(cwd)}.trust_level="trusted"`);
+    }
 
     const result = await runSpawnAttempts('codex', [args], {
       encoding: 'utf8',
@@ -47,6 +59,7 @@ export class CodexRunner implements AIRunner {
       cwd,
       env: getUserShellEnv(),
       signal: options?.signal,
+      mounts: [...getExtraContextDirs(options?.extraContext), ...getAssetDirs(options?.assetDirs)],
     }, () => false);
 
     if (result.aborted) {

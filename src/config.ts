@@ -272,6 +272,12 @@ export function loadConfig(customEnvPath?: string): Config {
   const skillsBranch = (process.env.AIDEV_SKILLS_BRANCH || '').trim() || 'main';
   const skillsSubdir = (process.env.AIDEV_SKILLS_SUBDIR || '').trim();
 
+  const isolation = ['true', '1', 'yes', 'docker'].includes((process.env.AIDEV_ISOLATION || '').trim().toLowerCase());
+  const isolationImage = (process.env.AIDEV_ISOLATION_IMAGE || '').trim();
+  const isolationDockerfile = (process.env.AIDEV_ISOLATION_DOCKERFILE || '').trim();
+  const isolationEnv = (process.env.AIDEV_ISOLATION_ENV || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const isolationDockerArgs = (process.env.AIDEV_ISOLATION_DOCKER_ARGS || '').split(/\s+/).filter(Boolean);
+
   return {
     provider,
     clickupApiKey: process.env.CLICKUP_API_KEY || '',
@@ -352,6 +358,11 @@ export function loadConfig(customEnvPath?: string): Config {
     skillsSource,
     skillsBranch,
     skillsSubdir,
+    isolation,
+    isolationImage,
+    isolationDockerfile,
+    isolationEnv,
+    isolationDockerArgs,
     _envPath: envPath,
   };
 }

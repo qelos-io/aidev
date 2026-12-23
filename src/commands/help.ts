@@ -63,6 +63,8 @@ ${b('COMMANDS')}
   ${c('schedule set')} ${d('<cron>')}         Set cron schedule for this directory
   ${c('schedule get')}                Show current cron schedule
   ${c('clean')} ${d('[--dry-run] [--y]')}     Delete stale local branches + worktrees, clear stashes (asks y/N first)
+  ${c('isolation update')}            Fetch a newer agent Docker image ${d('(AIDEV_ISOLATION)')}
+  ${c('isolation shell')}             Shell in the agent container, e.g. to log an agent in
   ${c('help')}                        Show this help message
 
 ${b('TRIGGER WORD')}
@@ -130,6 +132,7 @@ ${b('CONFIG')}  ${d('.env.aidev in your project directory')}
   ${d('AIDEV_TRIGGER_WORD')}   Trigger word to re-process a skipped task ${d('(default: aidev-continue)')}
   ${d('AIDEV_HOOKS_PATH')}     Optional hooks module ${d('(default from init: .aidev/aidev.hooks.ts)')}
   ${d('NON_CODE_TAG')}         Tag for non-code tasks ${d('(default: <folder-name>-other)')}
+  ${d('AIDEV_ISOLATION')}      Run agent CLIs inside Docker ${d('(default: false)')}
   ${d('AIDEV_WORKTREE')}       Run task branches in git worktrees ${d('(default: false)')}
   ${d('WORKTREE_TAG')}         Task tag that enables a worktree for that task ${d('(default: worktree)')}
   ${d('GIT_REMOTE')}           Remote name ${d('(auto-detected if unset)')}

@@ -11,6 +11,7 @@
     "dist",
     "ui/.output",
     "ui/package.json",
+    "docker/Dockerfile",
     ".env.aidev.example"
   ],
   "engines": {

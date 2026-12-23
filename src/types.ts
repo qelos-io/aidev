@@ -188,6 +188,17 @@ export interface Config {
   skillsBranch: string;
   /** Optional subdirectory inside the skills source where skills live. */
   skillsSubdir: string;
+  // Isolation (agent CLIs run in Docker)
+  /** Run agent CLIs inside a Docker container (env `AIDEV_ISOLATION`). */
+  isolation?: boolean;
+  /** Ready-made image to use instead of building the bundled Dockerfile. */
+  isolationImage?: string;
+  /** Custom Dockerfile to build instead of the bundled one. */
+  isolationDockerfile?: string;
+  /** Extra env var names forwarded into the container. */
+  isolationEnv?: string[];
+  /** Extra `docker run` flags, e.g. `--network`, `--memory`. */
+  isolationDockerArgs?: string[];
   /** Internal: path to the env file used by loadConfig. Not part of the public config surface. */
   _envPath?: string;
 }

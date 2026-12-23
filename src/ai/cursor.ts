@@ -1,7 +1,8 @@
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
-import { commandExists, getUserShellEnv, spawnCommand } from '../platform';
+import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
+import { agentCommandExists, spawnAgentSync } from '../isolation';
 import { getMcpState } from '../mcp';
 import { getAssetDirs, getExtraContextDirs, withSkillsHint } from './skillsContext';
 
@@ -20,7 +21,7 @@ export class CursorRunner implements AIRunner {
   private readonly chatIds = new Map<string, string>();
 
   private createChat(cwd: string): string | null {
-    const res = spawnCommand('agent', ['create-chat'], {
+    const res = spawnAgentSync('agent', ['create-chat'], {
       encoding: 'utf8',
       timeout: 30 * 1000,
       cwd,
@@ -35,7 +36,7 @@ export class CursorRunner implements AIRunner {
   }
 
   isAvailable(): boolean {
-    return commandExists('agent');
+    return agentCommandExists('agent');
   }
 
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
@@ -84,6 +85,7 @@ export class CursorRunner implements AIRunner {
       env: getUserShellEnv(),
       input: withSkillsHint(fullPrompt, options?.extraContext),
       signal: options?.signal,
+      mounts: [...getExtraContextDirs(options?.extraContext), ...getAssetDirs(options?.assetDirs)],
     });
 
     if (result.aborted) {

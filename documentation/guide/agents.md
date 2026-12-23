@@ -170,7 +170,7 @@ codex login   # or set OPENAI_API_KEY
 aidev runs:
 
 ```bash
-codex exec --ask-for-approval never --sandbox workspace-write --cd <cwd> "<prompt>"
+codex exec -c approval_policy="never" --sandbox workspace-write --cd <cwd> "<prompt>"
 ```
 
 When [MCP servers](/guide/mcp) are configured, aidev writes `.codex/config.toml` (`[mcp_servers.*]` tables) — this requires the project directory to be [trusted](https://developers.openai.com/codex).

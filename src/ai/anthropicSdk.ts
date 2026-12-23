@@ -3,6 +3,7 @@ import { logger } from '../logger';
 import { parseAnthropicTokens, pickNextToken } from '../config';
 import { getMcpState } from '../mcp';
 import { getAssetDirs } from './skillsContext';
+import { getIsolationState } from '../isolation';
 
 const SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 const DEFAULT_MODEL = 'claude-opus-4-6';
@@ -57,6 +58,8 @@ export class AnthropicSdkRunner implements AIRunner {
   private tokenCursor = 0;
 
   isAvailable(): boolean {
+    // Runs in-process, so isolation mode cannot contain it.
+    if (getIsolationState()) return false;
     try {
       require.resolve(SDK_PACKAGE);
     } catch {

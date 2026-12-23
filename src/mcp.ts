@@ -288,7 +288,8 @@ export function materializeMcp(config: Config, cwd = process.cwd()): McpState | 
   const betterMcp = !!config.betterMcp;
 
   if (betterMcp) {
-    const launcher = betterMcpResolver();
+    // In isolation mode the servers start inside the image, which ships better-mcp.
+    const launcher = config.isolation ? { command: 'better-mcp', args: [] } : betterMcpResolver();
     if (!launcher) {
       logger.warn('BETTER_MCP is enabled but better-mcp could not be installed (needs node/npm) — falling back to raw MCP servers.');
     } else {

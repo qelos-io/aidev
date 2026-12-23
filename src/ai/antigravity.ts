@@ -1,7 +1,9 @@
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
 import { logger } from '../logger';
-import { commandExists, getUserShellEnv } from '../platform';
+import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
+import { getAssetDirs, getExtraContextDirs } from './skillsContext';
+import { agentCommandExists } from '../isolation';
 
 /**
  * Google Antigravity agent runner. Uses the `agy` CLI (or `antigravity` on some
@@ -12,7 +14,7 @@ export class AntigravityRunner implements AIRunner {
   readonly name = 'antigravity';
 
   isAvailable(): boolean {
-    return commandExists('agy') || commandExists('antigravity');
+    return agentCommandExists('agy') || agentCommandExists('antigravity');
   }
 
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
@@ -22,7 +24,7 @@ export class AntigravityRunner implements AIRunner {
     logger.debug(`Prompt: ${fullPrompt.slice(0, 200)}...`);
 
     const cwd = options?.cwd ?? process.cwd();
-    const bin = commandExists('agy') ? 'agy' : 'antigravity';
+    const bin = agentCommandExists('agy') ? 'agy' : 'antigravity';
     const baseArgs = ['.'];
     const attempts: string[][] = [
       ['--agent', '--print', ...baseArgs],
@@ -37,6 +39,7 @@ export class AntigravityRunner implements AIRunner {
       env: getUserShellEnv(),
       input: fullPrompt,
       signal: options?.signal,
+      mounts: [...getExtraContextDirs(options?.extraContext), ...getAssetDirs(options?.assetDirs)],
     });
 
     if (result.aborted) {
