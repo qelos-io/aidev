@@ -25,7 +25,14 @@
 | `aidev schedule set "<expr>"` | Set a specific cron expression |
 | `aidev schedule set "<expr>" -e <path>` | Set a schedule that uses a custom env file when it fires |
 | `aidev schedule get` | Show the current schedule for this directory |
+| `aidev isolation status` | Show whether each agent can sign in inside the container (`-o json` for scripts) |
+| `aidev isolation shell [agent]` | Shell in an agent's container, for example to log it in |
+| `aidev isolation logout [agent]` | Remove logins stored in the container |
+| `aidev isolation update` | Fetch or rebuild the images to get newer agent CLIs |
+| `aidev isolation clean` | Delete this project's container `HOME`: logins, sessions and caches |
 | `aidev help` | Show command and config reference |
+
+The `aidev isolation` commands apply to [isolation mode](/guide/isolation).
 
 ## `aidev clean`
 

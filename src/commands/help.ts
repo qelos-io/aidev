@@ -64,7 +64,10 @@ ${b('COMMANDS')}
   ${c('schedule get')}                Show current cron schedule
   ${c('clean')} ${d('[--dry-run] [--y]')}     Delete stale local branches + worktrees, clear stashes (asks y/N first)
   ${c('isolation update')}            Fetch a newer agent Docker image ${d('(AIDEV_ISOLATION)')}
-  ${c('isolation shell')}             Shell in the agent container, e.g. to log an agent in
+  ${c('isolation shell')} ${d('[agent]')}     Shell in the agent container, e.g. to log an agent in
+  ${c('isolation status')}            Show whether each agent can sign in in the container
+  ${c('isolation logout')} ${d('[agent]')}    Remove logins stored in the container
+  ${c('isolation clean')}             Delete this project's container HOME
   ${c('help')}                        Show this help message
 
 ${b('TRIGGER WORD')}

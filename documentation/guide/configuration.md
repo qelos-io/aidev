@@ -25,6 +25,10 @@ CLICKUP_TAG=my-project
 2. Local `.env.aidev` values
 3. `AIDEV_ENV_EXTEND` file values (global base)
 
+::: warning Isolation mode reverses this for agent settings
+With `AIDEV_ISOLATION=true`, agent keys, `*_MODEL`, `AIDEV_STRICT_MODEL`, `AIDEV_ISOLATION*` and `AIDEV_ENV_EXTEND` from the env files **win over** your shell, and a blank value such as `ANTHROPIC_API_KEY=` keeps the variable out altogether. See [Isolation mode](/guide/isolation#quick-start).
+:::
+
 Exports are picked up even when aidev is started without your shell, for example from cron. aidev reads `~/.zprofile` and `~/.zshrc` on macOS (from `ZDOTDIR` if set), and `~/.profile`, `~/.bash_profile` and `~/.bashrc` on Linux. A variable that is already set in the environment is left as it is.
 
 `AIDEV_ENV_EXTEND` can be set in two ways:
