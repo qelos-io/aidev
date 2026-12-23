@@ -15,6 +15,8 @@ export const HOOK_NAMES: string[] = [
   'afterReviewTask',
   'beforeComment',
   'afterComment',
+  'beforeAgentRun',
+  'afterAgentRun',
 ];
 
 export function generateFullHooksFile(): string {
@@ -96,6 +98,14 @@ interface HookVM {
   getComments(taskId: string): Promise<Array<{ id: string; text: string; author: string }>>;
   log: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
 }
+
+// ─── Bash around the agent (isolation mode only) ─────────────────────────────
+
+/** Bash run in the agent container before each agent call (isolation mode only). AI idea: install dependencies or start a test database. */
+export const beforeAgentRun = '';
+
+/** Bash run in the same container after the agent; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */
+export const afterAgentRun = '';
 
 // ─── Hooks (fill in — ask an AI: "implement beforeEachTask to append X to the prompt") ─
 
@@ -239,6 +249,14 @@ const HOOK_STUBS: Record<string, HookStub> = {
   beforeComment: {
     namedExport: `/** Before a comment is posted. Return modified context to change the text; throw to suppress. */\nexport async function beforeComment(_context: CommentContext, _vm: HookVM): Promise<CommentContext | void> {\n  return;\n}\n`,
     objectMethod: `  /** Before a comment is posted. Return modified context to change the text; throw to suppress. */\n  async beforeComment(_context: CommentContext, _vm: HookVM): Promise<CommentContext | void> {\n    return;\n  },\n`,
+  },
+  beforeAgentRun: {
+    namedExport: `/** Bash run in the agent container before each agent call (isolation mode only). AI idea: install dependencies or start a test database. */\nexport const beforeAgentRun = '';\n`,
+    objectMethod: `  /** Bash run in the agent container before each agent call (isolation mode only). AI idea: install dependencies or start a test database. */\n  beforeAgentRun: '',\n`,
+  },
+  afterAgentRun: {
+    namedExport: `/** Bash run in the same container after the agent; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */\nexport const afterAgentRun = '';\n`,
+    objectMethod: `  /** Bash run in the same container after the agent; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */\n  afterAgentRun: '',\n`,
   },
   afterComment: {
     namedExport: `/** After a comment has been posted. AI idea: append a signature or log the event. */\nexport async function afterComment(_context: CommentContext, _vm: HookVM): Promise<void> {\n  return;\n}\n`,

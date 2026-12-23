@@ -160,6 +160,24 @@ describe('isolation mode in a real container', { skip: !image }, () => {
   });
 
   // Runs with every capability dropped and the host user's uid, like a real agent.
+  it('runs the agent scripts in the same container as the agent', async () => {
+    // A stand-in CLI, so this works on an image built without agents.
+    const before = [
+      'mkdir -p /tmp/bin',
+      "printf '#!/bin/sh\\necho \"agent got $MARK: $(cat)\"\\n' > /tmp/bin/claude",
+      'chmod +x /tmp/bin/claude',
+      'export PATH=/tmp/bin:$PATH MARK=from-before',
+    ].join('\n');
+    setIsolationState({ ...iso, agentScripts: { before, after: 'ls /tmp/bin/claude; echo "after $AIDEV_AGENT $AIDEV_AGENT_EXIT_CODE"' } });
+    const res = await spawnAgent('claude', [], { cwd: repo, env: process.env, input: 'the prompt' });
+    setIsolationState(iso);
+
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout, 'agent got from-before: the prompt\n');
+    assert.match(res.stderr, /\/tmp\/bin\/claude/);
+    assert.match(res.stderr, /after claude 0/);
+  });
+
   it('drives a headless browser with Playwright', async (t) => {
     const variant = await inContainer('echo "$PLAYWRIGHT_BROWSERS_PATH"');
     if (!variant.stdout.trim()) return t.skip('image built without the browser');

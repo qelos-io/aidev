@@ -165,6 +165,14 @@ Use `aidev tasks list --remote -o json` to look up related tickets.
 
 `aidev tasks help` lists the other task commands.
 
+## Scripts before and after the agent
+
+Export `beforeAgentRun` and `afterAgentRun` from your hooks file as strings of bash, to run them in the agent's container: install dependencies, start a test database, run checks. See [Hooks](./hooks.md#bash-around-the-agent-isolation-mode).
+
+```ts
+export const beforeAgentRun = `npm ci --prefer-offline`;
+```
+
 ## MCP servers
 
 [MCP configuration](./mcp.md) works as usual, but the servers start inside the container:

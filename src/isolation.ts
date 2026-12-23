@@ -13,6 +13,8 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import type { AgentName, Config } from './types';
 import { parseAnthropicTokens, pickNextToken, resolveEnvPath } from './config';
 import { logger } from './logger';
+import { loadHooks, type AidevHooks } from './hooks';
+import { AFTER_SCRIPT_ENV, AGENT_SCRIPT_WRAPPER, BEFORE_SCRIPT_ENV } from './agentScripts';
 import { dropWithheld, ISOLATED_AGENTS } from './isolationAgents';
 import {
   commandExists,
@@ -79,6 +81,12 @@ export function aidevContainerEnv(config: Config, hostEnv: NodeJS.ProcessEnv = p
   return out;
 }
 
+type AgentScripts = { before?: string; after?: string };
+
+function agentScripts(hooks: AidevHooks): AgentScripts {
+  return { before: hooks.beforeAgentRun, after: hooks.afterAgentRun };
+}
+
 export interface IsolationState {
   /** The image for anything that is not a particular agent. */
   image: string;
@@ -94,6 +102,8 @@ export interface IsolationState {
   /** aidev provider settings handed to every container, see {@link aidevContainerEnv}. */
   aidevEnv: Record<string, string>;
   extraDockerArgs: string[];
+  /** Bash from the hooks file, run in the agent's container around the agent. */
+  agentScripts?: AgentScripts;
   /** Binaries found in the image. */
   bins: Set<string>;
   gitIdentity: Record<string, string>;
@@ -175,10 +185,12 @@ export interface DockerRunRequest {
   mounts?: string[];
   stdin?: boolean;
   tty?: boolean;
+  /** This starts the agent itself, so the hooks file's scripts run around it. */
+  agentRun?: boolean;
 }
 
 export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): DockerInvocation {
-  const { command, commandArgs, cwd, mounts = [], stdin, tty } = request;
+  const { command, commandArgs, cwd, mounts = [], stdin, tty, agentRun } = request;
   const hostEnv = dropWithheld(request.env ?? process.env);
   const agent = agentForBin(command);
   const name = `aidev-iso-${process.pid}-${++containerCounter}-${crypto.randomBytes(3).toString('hex')}`;
@@ -235,8 +247,20 @@ export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): 
   };
   for (const key of Object.keys(forwarded)) args.push('-e', key);
 
-  args.push(...iso.extraDockerArgs, (agent && iso.agentImages?.[agent]) || iso.image, command, ...commandArgs);
-  return { args, env: { ...hostEnv, ...forwarded }, name };
+  const scripts: Record<string, string> = {};
+  if (agentRun && agent) {
+    const { before, after } = iso.agentScripts ?? {};
+    if (before) scripts[BEFORE_SCRIPT_ENV] = before;
+    if (after) scripts[AFTER_SCRIPT_ENV] = after;
+  }
+  const wrapped = Object.keys(scripts).length > 0;
+  if (wrapped) args.push('-e', `AIDEV_AGENT=${agent}`);
+  for (const key of Object.keys(scripts)) args.push('-e', key);
+
+  args.push(...iso.extraDockerArgs, (agent && iso.agentImages?.[agent]) || iso.image);
+  if (wrapped) args.push('bash', '-c', AGENT_SCRIPT_WRAPPER, 'aidev-agent');
+  args.push(command, ...commandArgs);
+  return { args, env: { ...hostEnv, ...forwarded, ...scripts }, name };
 }
 
 /** Stopping the docker client does not reliably stop the container, so remove it by name. */
@@ -259,6 +283,7 @@ export async function spawnAgent(
     env: options.env,
     mounts: [...(options.mounts ?? [])],
     stdin: !!options.input,
+    agentRun: true,
   });
   const result = await spawnCommandAsync('docker', run.args, { ...options, env: run.env });
   if (result.aborted || result.error) removeContainer(run.name);
@@ -455,6 +480,7 @@ export function prepareIsolation(config: Config, cwd = process.cwd()): Isolation
   const { image, agentImages } = ensureImages(config);
   const iso = createIsolationState(config, image, cwd);
   iso.agentImages = agentImages;
+  iso.agentScripts = agentScripts(loadHooks(config.hooksPath, { quiet: true }));
   iso.passwdFile = preparePasswd(iso);
   return iso;
 }
