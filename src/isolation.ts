@@ -13,9 +13,10 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import type { AgentName, Config } from './types';
 import { parseAnthropicTokens, pickNextToken, resolveEnvPath } from './config';
 import { logger } from './logger';
-import { ISOLATED_AGENTS } from './isolationAgents';
+import { dropWithheld, ISOLATED_AGENTS } from './isolationAgents';
 import {
   commandExists,
+  getUserShellEnv,
   spawnCommand,
   spawnCommandAsync,
   type SpawnAsyncOptions,
@@ -175,7 +176,7 @@ export interface DockerRunRequest {
 
 export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): DockerInvocation {
   const { command, commandArgs, cwd, mounts = [], stdin, tty } = request;
-  const hostEnv = request.env ?? process.env;
+  const hostEnv = dropWithheld(request.env ?? process.env);
   const agent = agentForBin(command);
   const name = `aidev-iso-${process.pid}-${++containerCounter}-${crypto.randomBytes(3).toString('hex')}`;
 
@@ -500,21 +501,22 @@ export function setupIsolation(config: Config): IsolationState | null {
   const agents = configuredAgents(config);
   next.bins = findBins(image, agents.flatMap((a) => ISOLATED_AGENTS[a]!.bins));
 
+  const agentEnv = getUserShellEnv();
   for (const agent of agents) {
-    if (!ISOLATED_AGENTS[agent]!.auth.some((key) => process.env[key])) {
+    if (!ISOLATED_AGENTS[agent]!.auth.some((key) => agentEnv[key])) {
       logger.warn(
         `Isolation: none of ${ISOLATED_AGENTS[agent]!.auth.join(', ')} is set for ${agent}. ` +
           'It will only work if you logged in once via `aidev isolation shell`.',
       );
     }
   }
-  if (agents.includes('claude') && !ISOLATED_AGENTS.claude!.auth.some((key) => process.env[key])) {
+  if (agents.includes('claude') && !ISOLATED_AGENTS.claude!.auth.some((key) => agentEnv[key])) {
     logger.warn(
       'Isolation: a Claude subscription login on this computer is not shared with the container. ' +
         'Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) to use a subscription.',
     );
   }
-  if (agents.includes('antigravity') && process.env.GEMINI_API_KEY) seedAntigravitySettings(next.homeDir);
+  if (agents.includes('antigravity') && agentEnv.GEMINI_API_KEY) seedAntigravitySettings(next.homeDir);
   if (config.agents.includes('anthropic-sdk')) {
     logger.warn('Isolation: anthropic-sdk runs inside the aidev process and cannot be isolated — it is disabled.');
   }

@@ -2,7 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadConfigWithInheritance } from '../config';
+import { getUserShellEnv } from '../platform';
 import {
+  agentContainerEnv,
   buildDockerRun,
   ensureImage,
   ISOLATED_AGENTS,
@@ -10,6 +12,7 @@ import {
   prepareIsolation,
   type IsolationState,
 } from '../isolation';
+import { dropWithheld } from '../isolationAgents';
 import type { AgentName, Config } from '../types';
 import { logger } from '../logger';
 
@@ -62,9 +65,21 @@ export interface AgentLoginStatus {
   signedIn: boolean;
 }
 
+/**
+ * The variable that would authenticate this agent in a run. Runners start from
+ * the login shell's environment, not just `process.env`, so this does too.
+ */
+export function authKeyFor(agent: AgentName, env: NodeJS.ProcessEnv = getUserShellEnv()): string | null {
+  const hostEnv = dropWithheld(env);
+  const forwarded = agentContainerEnv(agent, hostEnv);
+  // Codex's key may be derived from OPENAI_API_KEY; report the one that was set.
+  if (agent === 'codex' && forwarded.CODEX_API_KEY && !hostEnv.CODEX_API_KEY) return 'OPENAI_API_KEY';
+  return ISOLATED_AGENTS[agent]!.auth.find((name) => forwarded[name]) ?? null;
+}
+
 /** Runs an agent's own command in the container, without any API keys. */
 function runInContainer(iso: IsolationState, agent: AgentName, bin: string, args: string[]) {
-  const env = { ...process.env };
+  const env = { ...getUserShellEnv() };
   for (const key of ISOLATED_AGENTS[agent]!.auth) delete env[key];
   delete env.CODEX_API_KEY;
   const run = buildDockerRun(iso, { command: bin, commandArgs: args, cwd: process.cwd(), env });
@@ -86,7 +101,7 @@ const MISSING = 127;
 
 export function readAgentStatus(iso: IsolationState, agent: AgentName): AgentLoginStatus {
   const spec = ISOLATED_AGENTS[agent]!;
-  const key = spec.auth.find((name) => process.env[name]) ?? null;
+  const key = authKeyFor(agent);
   const login = LOGINS[agent];
 
   for (const bin of spec.bins) {

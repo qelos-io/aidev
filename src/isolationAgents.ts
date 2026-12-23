@@ -49,3 +49,15 @@ export const CREDENTIAL_GROUPS: string[][] = [
   ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
   ['CODEX_API_KEY', 'OPENAI_API_KEY'],
 ];
+
+/** Names of the variables the env files keep from the shell, comma separated. Set by config loading. */
+export const WITHHELD_ENV = 'AIDEV_WITHHELD_ENV';
+
+/** `env` without the withheld variables, for anything that may re-read the shell. */
+export function dropWithheld(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const names = (process.env[WITHHELD_ENV] || '').split(',').filter(Boolean);
+  if (names.length === 0) return env;
+  const out = { ...env };
+  for (const name of names) delete out[name];
+  return out;
+}
