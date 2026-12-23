@@ -203,23 +203,6 @@ const isolation = program
   .command('isolation')
   .description('Manage the Docker container agents run in when AIDEV_ISOLATION is enabled');
 
-for (const [name, description, action] of [
-  ['update', 'Pull or rebuild the isolation image to get newer agent CLIs', isolationUpdateCommand],
-  ['shell', 'Open a shell in the agent container (e.g. to log an agent in)', isolationShellCommand],
-] as const) {
-  isolation
-    .command(name)
-    .description(description)
-    .action(async () => {
-      try {
-        await action(program.opts<{ env?: string }>().env);
-      } catch (err) {
-        logger.error(String(err));
-        process.exit(1);
-      }
-    });
-}
-
 async function runIsolationCommand(action: () => Promise<void>): Promise<void> {
   try {
     await action();
@@ -228,6 +211,17 @@ async function runIsolationCommand(action: () => Promise<void>): Promise<void> {
     process.exit(1);
   }
 }
+
+isolation
+  .command('update')
+  .description('Pull or rebuild the isolation images to get newer agent CLIs')
+  .action(() => runIsolationCommand(() => isolationUpdateCommand(program.opts<{ env?: string }>().env)));
+
+isolation
+  .command('shell [agent]')
+  .description("Open a shell in an agent's container (e.g. to log it in); defaults to the first in AGENTS")
+  .action((agent: string | undefined) =>
+    runIsolationCommand(() => isolationShellCommand(program.opts<{ env?: string }>().env, agent)));
 
 isolation
   .command('status')

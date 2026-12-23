@@ -11,10 +11,13 @@ import {
   buildDockerRun,
   createIsolationState,
   ensureImage,
+  ensureImages,
   setIsolationState,
   setupIsolation,
   spawnAgent,
   type IsolationState,
+  planBuild,
+  planRtk,
 } from '../isolation';
 import { AnthropicSdkRunner } from '../ai/anthropicSdk';
 import { ClaudeRunner } from '../ai/claude';
@@ -263,6 +266,30 @@ describe('ensureImage', posixOnly, () => {
     return calls;
   }
 
+  it('picks the slim tag when the browser is turned off', () => {
+    docker((argv) => (argv[0] === 'image' ? 1 : 0));
+    const slim = { ...config, isolationBrowser: false } as Config;
+    assert.match(ensureImage(slim), /^ghcr\.io\/qelos-io\/aidev-isolation:\d+\.\d+\.\d+[^:]*-slim$/);
+    assert.ok(planBuild(slim).args.includes('AIDEV_BROWSER=false'));
+    assert.notEqual(planBuild(slim).image, planBuild({ ...slim, isolationBrowser: true }).image);
+  });
+
+  it('pulls one image per agent in AGENTS, the first being the default', () => {
+    const calls = docker((argv) => (argv[0] === 'image' ? 1 : 0));
+    const { image, agentImages } = ensureImages({ ...config, agents: ['codex', 'claude'] } as Config);
+    assert.match(agentImages.codex!, /:\d+\.\d+\.\d+[^:]*-codex$/);
+    assert.match(agentImages.claude!, /-claude$/);
+    assert.equal(image, agentImages.codex);
+    assert.equal(calls.filter((argv) => argv[0] === 'pull').length, 2);
+  });
+
+  it('builds one local image when an agent image cannot be pulled', () => {
+    docker((argv) => (argv[0] === 'image' || argv[0] === 'pull' ? 1 : 0));
+    const { image, agentImages } = ensureImages(config);
+    assert.match(image, /^aidev-isolation:[0-9a-f]{12}$/);
+    assert.deepEqual(agentImages, {});
+  });
+
   it('pulls the published image for this version', () => {
     docker((argv) => (argv[0] === 'image' ? 1 : 0));
     assert.match(ensureImage(config), /^ghcr\.io\/qelos-io\/aidev-isolation:\d+\.\d+\.\d+/);
@@ -286,5 +313,36 @@ describe('ensureImage with a custom image', posixOnly, () => {
     mockSpawnBoth(() => ({ status: 0 }));
     const config = { agents: ['claude'], isolation: true, isolationImage: 'me/agents:1' } as Config;
     assert.equal(ensureImage(config), 'me/agents:1');
+  });
+});
+
+describe('planRtk', () => {
+  it('hooks only the agents rtk supports', () => {
+    assert.deepEqual(planRtk(['claude', 'codex', 'devin', 'aider'], true), [
+      ['init', '-g', '--auto-patch'],
+      ['init', '-g', '--codex'],
+    ]);
+  });
+
+  it('removes the hooks when turned off', () => {
+    assert.deepEqual(planRtk(['cursor'], false), [['init', '-g', '--agent', 'cursor', '--uninstall']]);
+  });
+});
+
+describe('per-agent images', () => {
+  const state = {
+    image: 'img:claude', agentImages: { claude: 'img:claude', codex: 'img:codex' },
+    roots: [os.tmpdir()], protectedPaths: [], homeDir: os.tmpdir(), extraEnv: [], aidevEnv: {},
+    extraDockerArgs: [], bins: new Set<string>(), gitIdentity: {},
+  } as IsolationState;
+  const imageFor = (command: string) => {
+    const { args } = buildDockerRun(state, { command, commandArgs: ['x'], cwd: os.tmpdir() });
+    return args[args.indexOf(command) - 1];
+  };
+
+  it("runs each agent in its own image, and anything else in the default", () => {
+    assert.equal(imageFor('codex'), 'img:codex');
+    assert.equal(imageFor('claude'), 'img:claude');
+    assert.equal(imageFor('rtk'), 'img:claude');
   });
 });

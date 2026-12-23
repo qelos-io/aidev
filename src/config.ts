@@ -346,6 +346,8 @@ export function loadConfig(customEnvPath?: string): Config {
   const isolationProviderAccess = !['false', '0', 'no'].includes(
     (process.env.AIDEV_ISOLATION_PROVIDER_ACCESS || '').trim().toLowerCase(),
   );
+  const isolationBrowser = !['false', '0', 'no'].includes((process.env.AIDEV_ISOLATION_BROWSER || '').trim().toLowerCase());
+  const isolationRtk = !['false', '0', 'no'].includes((process.env.AIDEV_ISOLATION_RTK || '').trim().toLowerCase());
   const isolationImage = (process.env.AIDEV_ISOLATION_IMAGE || '').trim();
   const isolationDockerfile = (process.env.AIDEV_ISOLATION_DOCKERFILE || '').trim();
   const isolationEnv = (process.env.AIDEV_ISOLATION_ENV || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -436,6 +438,8 @@ export function loadConfig(customEnvPath?: string): Config {
     isolationDockerfile,
     isolationEnv,
     isolationDockerArgs,
+    isolationRtk,
+    isolationBrowser,
     isolationProviderAccess,
     _envPath: envPath,
   };

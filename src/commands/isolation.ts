@@ -6,7 +6,7 @@ import { getUserShellEnv } from '../platform';
 import {
   agentContainerEnv,
   buildDockerRun,
-  ensureImage,
+  ensureImages,
   ISOLATED_AGENTS,
   isolationHomeDir,
   prepareIsolation,
@@ -19,8 +19,9 @@ import { logger } from '../logger';
 /** `aidev isolation update` — re-pull (or rebuild) the image to get newer agent CLIs. */
 export async function isolationUpdateCommand(envPath?: string): Promise<void> {
   const config = await loadConfigWithInheritance(envPath);
-  const image = ensureImage(config, true);
-  logger.success(`Isolation image ready: ${image}`);
+  const { image, agentImages } = ensureImages(config, true);
+  const images = [...new Set([image, ...Object.values(agentImages)])];
+  logger.success(`Isolation image ready: ${images.join(', ')}`);
 }
 
 /**
@@ -28,9 +29,10 @@ export async function isolationUpdateCommand(envPath?: string): Promise<void> {
  * here (`claude /login`, `codex login`, `devin auth login`, ...) persist in the
  * isolation HOME and are reused by later runs.
  */
-export async function isolationShellCommand(envPath?: string): Promise<void> {
+export async function isolationShellCommand(envPath?: string, agent?: string): Promise<void> {
   const config = await loadConfigWithInheritance(envPath);
-  const iso = prepareIsolation(config);
+  // Each published image holds one agent: the named one, else the first in AGENTS.
+  const iso = prepareIsolation(agent ? { ...config, agents: selectAgents(config, agent) } : config);
   // A shell serves every agent, so it gets the explicitly listed variables only.
   const run = buildDockerRun(iso, {
     command: 'bash',
@@ -152,7 +154,8 @@ export async function isolationStatusCommand(envPath?: string, options: { output
 export async function isolationLogoutCommand(envPath?: string, _options?: unknown, agent?: string): Promise<void> {
   const config = await loadConfigWithInheritance(envPath);
   const agents = selectAgents(config, agent);
-  const iso = prepareIsolation(config);
+  // A named agent may not be in AGENTS, and still needs its own image.
+  const iso = prepareIsolation({ ...config, agents });
 
   for (const name of agents) {
     if (name === 'opencode') {
