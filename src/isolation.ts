@@ -64,6 +64,57 @@ export const ISOLATED_AGENTS: Partial<Record<AgentName, AgentSpec>> = {
   opencode: { bins: ['opencode'], env: PROVIDER_ENV, auth: PROVIDER_KEYS },
 };
 
+/** aidev settings any provider may read. Credentials are matched by provider prefix instead. */
+const AIDEV_SETTINGS = [
+  'ACCEPTED_TAG',
+  'AGENT_REVIEW_TAG',
+  'AIDEV_TRIGGER_WORD',
+  'ASSIGNEE_TAG',
+  // Monday reads these too.
+  'CLICKUP_IN_REVIEW_STATUS',
+  'CLICKUP_OPEN_STATUS',
+  'CLICKUP_PENDING_STATUS',
+  'DONE_STATUS',
+  'GITHUB_BASE_BRANCH',
+  'GITHUB_REPO',
+  'NON_BLOCKING_STATUSES',
+  'PLANNING_TAG',
+  'THINKING_TAG',
+];
+
+/**
+ * The aidev configuration an `aidev` started by the agent needs to reach the task
+ * provider. The host's `AIDEV_ENV_EXTEND` file is not mounted, so without this
+ * it would have no credentials.
+ */
+export function aidevContainerEnv(config: Config, hostEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  if (config.isolationProviderAccess === false) return {};
+
+  const provider = (config.provider || 'clickup').toUpperCase();
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(hostEnv)) {
+    const wanted =
+      key.startsWith(`${provider}_`) || key.startsWith(`NON_CODE_${provider}_`) || AIDEV_SETTINGS.includes(key);
+    if (wanted && value) out[key] = value;
+  }
+
+  // Defaults derived from the folder name are resolved here: inside a worktree they would differ.
+  const resolved: Record<string, string | undefined> = {
+    PROVIDER: config.provider,
+    GIT_REMOTE: config.gitRemote,
+    AIDEV_COMMENT_PREFIX: config.commentPrefix,
+    CLICKUP_TAG: config.clickupTag,
+    NON_CODE_TAG: config.nonCodeTag,
+    CONSULT_TAG: config.consultTag,
+    CONSULTED_TAG: config.consultedTag,
+    ...(provider === 'JIRA' ? { JIRA_LABEL: config.jiraLabel } : {}),
+    ...(provider === 'LINEAR' ? { LINEAR_LABEL: config.linearLabel } : {}),
+    ...(provider === 'TRELLO' ? { TRELLO_LABEL: config.trelloLabel } : {}),
+  };
+  for (const [key, value] of Object.entries(resolved)) if (value) out[key] = value;
+  return out;
+}
+
 export interface IsolationState {
   image: string;
   /** Directories mounted read-write at their host paths. */
@@ -73,6 +124,8 @@ export interface IsolationState {
   /** Host directory mounted as the container HOME (keeps logins and sessions between runs). */
   homeDir: string;
   extraEnv: string[];
+  /** aidev provider settings handed to every container, see {@link aidevContainerEnv}. */
+  aidevEnv: Record<string, string>;
   extraDockerArgs: string[];
   /** Binaries found in the image. */
   bins: Set<string>;
@@ -205,9 +258,12 @@ export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): 
   for (const [key, value] of Object.entries(literal)) args.push('-e', `${key}=${value}`);
 
   // Secrets are passed by name so their values never show up in the process list.
-  const forwarded = agent
-    ? agentContainerEnv(agent, hostEnv, iso.extraEnv)
-    : Object.fromEntries(iso.extraEnv.filter((k) => hostEnv[k]).map((k) => [k, hostEnv[k] as string]));
+  const forwarded = {
+    ...iso.aidevEnv,
+    ...(agent
+      ? agentContainerEnv(agent, hostEnv, iso.extraEnv)
+      : Object.fromEntries(iso.extraEnv.filter((k) => hostEnv[k]).map((k) => [k, hostEnv[k] as string]))),
+  };
   for (const key of Object.keys(forwarded)) args.push('-e', key);
 
   args.push(...iso.extraDockerArgs, iso.image, command, ...commandArgs);
@@ -390,8 +446,8 @@ function preparePasswd(iso: IsolationState): string | undefined {
 }
 
 /** Image plus everything needed to start containers from it. */
-export function prepareIsolation(config: Config): IsolationState {
-  const iso = createIsolationState(config, ensureImage(config));
+export function prepareIsolation(config: Config, cwd = process.cwd()): IsolationState {
+  const iso = createIsolationState(config, ensureImage(config), cwd);
   iso.passwdFile = preparePasswd(iso);
   return iso;
 }
@@ -446,6 +502,7 @@ export function createIsolationState(config: Config, image: string, cwd = proces
     protectedPaths: protectedPaths(config, projectDir, gitDir),
     homeDir,
     extraEnv: config.isolationEnv ?? [],
+    aidevEnv: aidevContainerEnv(config),
     extraDockerArgs: config.isolationDockerArgs ?? [],
     bins: new Set(),
     gitIdentity,

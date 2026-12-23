@@ -273,6 +273,9 @@ export function loadConfig(customEnvPath?: string): Config {
   const skillsSubdir = (process.env.AIDEV_SKILLS_SUBDIR || '').trim();
 
   const isolation = ['true', '1', 'yes', 'docker'].includes((process.env.AIDEV_ISOLATION || '').trim().toLowerCase());
+  const isolationProviderAccess = !['false', '0', 'no'].includes(
+    (process.env.AIDEV_ISOLATION_PROVIDER_ACCESS || '').trim().toLowerCase(),
+  );
   const isolationImage = (process.env.AIDEV_ISOLATION_IMAGE || '').trim();
   const isolationDockerfile = (process.env.AIDEV_ISOLATION_DOCKERFILE || '').trim();
   const isolationEnv = (process.env.AIDEV_ISOLATION_ENV || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -363,6 +366,7 @@ export function loadConfig(customEnvPath?: string): Config {
     isolationDockerfile,
     isolationEnv,
     isolationDockerArgs,
+    isolationProviderAccess,
     _envPath: envPath,
   };
 }

@@ -7,6 +7,7 @@ import { mockSpawnBoth } from './helpers/mockSpawn';
 import {
   agentCommandExists,
   agentContainerEnv,
+  aidevContainerEnv,
   buildDockerRun,
   createIsolationState,
   ensureImage,
@@ -33,6 +34,7 @@ function state(overrides: Partial<IsolationState> = {}): IsolationState {
     protectedPaths: [],
     homeDir: path.join(tmp, 'home'),
     extraEnv: [],
+    aidevEnv: {},
     extraDockerArgs: [],
     bins: new Set(['claude', 'codex']),
     gitIdentity: {},
@@ -73,6 +75,45 @@ describe('agentContainerEnv', posixOnly, () => {
 
   it('adds explicitly listed variables', () => {
     assert.equal(agentContainerEnv('cursor', host, ['CLICKUP_API_KEY']).CLICKUP_API_KEY, 'pk');
+  });
+});
+
+describe('aidevContainerEnv', posixOnly, () => {
+  const config = { provider: 'clickup', clickupTag: 'proj', gitRemote: 'origin' } as Config;
+  const host = {
+    CLICKUP_API_KEY: 'pk',
+    CLICKUP_TEAM_ID: '1',
+    JIRA_API_TOKEN: 'jira',
+    GITHUB_TOKEN: 'gh',
+    AWS_SECRET_ACCESS_KEY: 'aws',
+    THINKING_TAG: 'think',
+  };
+
+  it('passes the active provider and aidev settings, not unrelated secrets', () => {
+    assert.deepEqual(aidevContainerEnv(config, host), {
+      CLICKUP_API_KEY: 'pk',
+      CLICKUP_TEAM_ID: '1',
+      THINKING_TAG: 'think',
+      PROVIDER: 'clickup',
+      GIT_REMOTE: 'origin',
+      CLICKUP_TAG: 'proj',
+    });
+  });
+
+  it('can be turned off', () => {
+    assert.deepEqual(aidevContainerEnv({ ...config, isolationProviderAccess: false }, host), {});
+  });
+
+  it('reaches every container without appearing in argv', () => {
+    const run = buildDockerRun(state({ aidevEnv: { CLICKUP_API_KEY: 'pk-secret' } }), {
+      command: 'claude',
+      commandArgs: [],
+      cwd: tmp,
+      env: {},
+    });
+    assert.ok(envFlags(run.args).includes('CLICKUP_API_KEY'));
+    assert.ok(!run.args.join(' ').includes('pk-secret'));
+    assert.equal(run.env.CLICKUP_API_KEY, 'pk-secret');
   });
 });
 

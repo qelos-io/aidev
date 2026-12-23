@@ -197,6 +197,8 @@ export interface Config {
   isolationDockerfile?: string;
   /** Extra env var names forwarded into the container. */
   isolationEnv?: string[];
+  /** Pass the task provider settings into the container (env `AIDEV_ISOLATION_PROVIDER_ACCESS`, default true). */
+  isolationProviderAccess?: boolean;
   /** Extra `docker run` flags, e.g. `--network`, `--memory`. */
   isolationDockerArgs?: string[];
   /** Internal: path to the env file used by loadConfig. Not part of the public config surface. */
