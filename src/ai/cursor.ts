@@ -1,4 +1,4 @@
-import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult } from './base';
+import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult, isStrictModel } from './base';
 import { logger } from '../logger';
 import { getUserShellEnv } from '../platform';
 import { runSpawnAttempts } from './spawnAttempts';
@@ -72,11 +72,10 @@ export class CursorRunner implements AIRunner {
       }
     }
 
-    const attempts: string[][] = [
-      [...baseArgs, '--model', 'auto'],
-      [...baseArgs, '--reasoning', 'auto'],
-      baseArgs,
-    ];
+    const model = (process.env.CURSOR_MODEL || '').trim();
+    const chosen = [...baseArgs, '--model', model || 'auto'];
+    const attempts: string[][] =
+      model && isStrictModel() ? [chosen] : [chosen, [...baseArgs, '--reasoning', 'auto'], baseArgs];
 
     const result = await runSpawnAttempts('agent', attempts, {
       encoding: 'utf8',

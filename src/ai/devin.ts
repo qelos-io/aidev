@@ -38,6 +38,8 @@ async function runViaCli(fullPrompt: string, options?: AIRunOptions): Promise<AI
       '--respect-workspace-trust', 'false',
       '--prompt-file', promptFile,
     ];
+    const model = (process.env.DEVIN_MODEL || '').trim();
+    if (model) args.push('--model', model);
     // Devin generates its own session ids; a follow-up continues the most recent one.
     if (options?.session?.resume) args.unshift('--continue');
 

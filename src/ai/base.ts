@@ -41,6 +41,11 @@ export interface AIRunResult {
   aborted?: boolean;
 }
 
+/** `AIDEV_STRICT_MODEL`: fail rather than retry with a model other than the chosen one. */
+export function isStrictModel(): boolean {
+  return ['true', '1', 'yes'].includes((process.env.AIDEV_STRICT_MODEL || '').trim().toLowerCase());
+}
+
 export interface AIRunner {
   name: string;
   /** True when the runner honours `AIRunOptions.session` (follow-up prompts in the same conversation). */

@@ -13,6 +13,7 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import type { AgentName, Config } from './types';
 import { parseAnthropicTokens, pickNextToken, resolveEnvPath } from './config';
 import { logger } from './logger';
+import { ISOLATED_AGENTS } from './isolationAgents';
 import {
   commandExists,
   spawnCommand,
@@ -21,48 +22,10 @@ import {
   type SpawnAsyncResult,
 } from './platform';
 
+export { ISOLATED_AGENTS };
+
 export const CONTAINER_HOME = '/home/aidev';
 export const PUBLISHED_IMAGE = 'ghcr.io/qelos-io/aidev-isolation';
-
-interface AgentSpec {
-  /** Executable names, any of which provides the agent. */
-  bins: string[];
-  /** Env vars forwarded to this agent's container, and only to it. */
-  env: string[];
-  /** At least one of these authenticates the agent without an interactive login. */
-  auth: string[];
-}
-
-const PROVIDER_KEYS = [
-  'ANTHROPIC_API_KEY',
-  'OPENAI_API_KEY',
-  'GEMINI_API_KEY',
-  'OPENROUTER_API_KEY',
-  'DEEPSEEK_API_KEY',
-  'GROQ_API_KEY',
-  'MISTRAL_API_KEY',
-  'XAI_API_KEY',
-];
-const PROVIDER_ENV = [...PROVIDER_KEYS, 'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'OPENAI_API_BASE'];
-
-/** `anthropic-sdk` is absent on purpose: it runs inside the aidev process and cannot be contained. */
-export const ISOLATED_AGENTS: Partial<Record<AgentName, AgentSpec>> = {
-  aider: { bins: ['aider'], env: PROVIDER_ENV, auth: PROVIDER_KEYS },
-  antigravity: { bins: ['agy', 'antigravity'], env: ['GEMINI_API_KEY'], auth: ['GEMINI_API_KEY'] },
-  claude: {
-    bins: ['claude'],
-    env: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'CLAUDE_CODE_OAUTH_TOKEN'],
-    auth: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
-  },
-  codex: {
-    bins: ['codex'],
-    env: ['CODEX_API_KEY', 'OPENAI_BASE_URL'],
-    auth: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
-  },
-  cursor: { bins: ['agent'], env: ['CURSOR_API_KEY'], auth: ['CURSOR_API_KEY'] },
-  devin: { bins: ['devin'], env: ['WINDSURF_API_KEY'], auth: ['WINDSURF_API_KEY'] },
-  opencode: { bins: ['opencode'], env: PROVIDER_ENV, auth: PROVIDER_KEYS },
-};
 
 /** aidev settings any provider may read. Credentials are matched by provider prefix instead. */
 const AIDEV_SETTINGS = [
@@ -250,6 +213,8 @@ export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): 
     HOME: CONTAINER_HOME,
     // An aidev started by the agent is already inside the container.
     AIDEV_ISOLATION: 'false',
+    // Keeps the mounted .env.aidev from turning isolation back on in there.
+    AIDEV_IN_CONTAINER: 'true',
     ...iso.gitIdentity,
     ...passDirs,
     // Claude Code refuses to skip permissions as root unless told it is sandboxed.
@@ -383,7 +348,7 @@ function hasImage(image: string): boolean {
 
 function pullImage(image: string): boolean {
   logger.info(`Pulling isolation image ${image}...`);
-  return spawnSync('docker', ['pull', image], { stdio: 'inherit' }).status === 0;
+  return spawnSync('docker', ['pull', image], { stdio: ['inherit', 2, 'inherit'] }).status === 0;
 }
 
 function buildImage(config: Config, fresh: boolean): string {
@@ -392,7 +357,7 @@ function buildImage(config: Config, fresh: boolean): string {
 
   logger.info(`Building isolation image ${plan.image} (this takes a few minutes)...`);
   const args = fresh ? ['build', '--no-cache', '--pull', ...plan.args.slice(1)] : plan.args;
-  const res = spawnSync('docker', args, { stdio: 'inherit' });
+  const res = spawnSync('docker', args, { stdio: ['inherit', 2, 'inherit'] });
   if (res.status !== 0) throw new Error(`Failed to build the isolation image (docker build exited ${res.status}).`);
   return plan.image;
 }
@@ -479,6 +444,13 @@ function protectedPaths(config: Config, projectDir: string, gitDir: string): str
   return [...new Set(candidates.filter((p): p is string => !!p && fs.existsSync(p) && visible(p)))];
 }
 
+/** Where this project's container HOME (agent logins and sessions) lives. */
+export function isolationHomeDir(cwd = process.cwd()): string {
+  const projectDir = git(['rev-parse', '--show-toplevel'], cwd) || cwd;
+  const id = crypto.createHash('sha256').update(projectDir).digest('hex').slice(0, 12);
+  return path.join(os.homedir(), '.aidev', 'isolation', `${path.basename(projectDir)}-${id}`, 'home');
+}
+
 export function createIsolationState(config: Config, image: string, cwd = process.cwd()): IsolationState {
   const projectDir = git(['rev-parse', '--show-toplevel'], cwd) || cwd;
   const commonRaw = git(['rev-parse', '--git-common-dir'], cwd);
@@ -486,8 +458,7 @@ export function createIsolationState(config: Config, image: string, cwd = proces
   // A linked worktree keeps its git data outside the project directory.
   const roots = gitDir && !isInside(gitDir, projectDir) ? [projectDir, gitDir] : [projectDir];
 
-  const id = crypto.createHash('sha256').update(projectDir).digest('hex').slice(0, 12);
-  const homeDir = path.join(os.homedir(), '.aidev', 'isolation', `${path.basename(projectDir)}-${id}`, 'home');
+  const homeDir = isolationHomeDir(cwd);
   fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
 
   const gitIdentity: Record<string, string> = {};
@@ -536,6 +507,12 @@ export function setupIsolation(config: Config): IsolationState | null {
           'It will only work if you logged in once via `aidev isolation shell`.',
       );
     }
+  }
+  if (agents.includes('claude') && !ISOLATED_AGENTS.claude!.auth.some((key) => process.env[key])) {
+    logger.warn(
+      'Isolation: a Claude subscription login on this computer is not shared with the container. ' +
+        'Set ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) to use a subscription.',
+    );
   }
   if (agents.includes('antigravity') && process.env.GEMINI_API_KEY) seedAntigravitySettings(next.homeDir);
   if (config.agents.includes('anthropic-sdk')) {

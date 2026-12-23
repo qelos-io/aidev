@@ -23,7 +23,13 @@ import {
 import { helpCommand } from './commands/help';
 import { stopCommand } from './commands/stop';
 import { uiCommand } from './commands/ui';
-import { isolationShellCommand, isolationUpdateCommand } from './commands/isolation';
+import {
+  isolationCleanCommand,
+  isolationLogoutCommand,
+  isolationShellCommand,
+  isolationStatusCommand,
+  isolationUpdateCommand,
+} from './commands/isolation';
 import { loadConfigWithInheritance } from './config';
 import { buildConsultProviderConfig, buildNonCodeProviderConfig } from './providerViews';
 import { createProvider, TaskProvider } from './providers';
@@ -213,6 +219,33 @@ for (const [name, description, action] of [
       }
     });
 }
+
+async function runIsolationCommand(action: () => Promise<void>): Promise<void> {
+  try {
+    await action();
+  } catch (err) {
+    logger.error(String(err));
+    process.exit(1);
+  }
+}
+
+isolation
+  .command('status')
+  .description('Show whether each configured agent can sign in inside the container')
+  .option('-o, --output <format>', 'output format: text or json', 'text')
+  .action((options: { output: string }) =>
+    runIsolationCommand(() => isolationStatusCommand(program.opts<{ env?: string }>().env, options)));
+
+isolation
+  .command('logout [agent]')
+  .description('Remove agent logins stored in the container (all configured agents by default)')
+  .action((agent: string | undefined) =>
+    runIsolationCommand(() => isolationLogoutCommand(program.opts<{ env?: string }>().env, undefined, agent)));
+
+isolation
+  .command('clean')
+  .description("Delete this project's container HOME: logins, sessions and caches")
+  .action(() => runIsolationCommand(isolationCleanCommand));
 
 program
   .command('stop')

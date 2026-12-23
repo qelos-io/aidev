@@ -38,4 +38,4 @@ node dist/cli.js --help
 1. Create `src/ai/<name>.ts` implementing `AIRunner`
 2. Register in `src/ai/index.ts` `createRunners()` and update `AI_TOOL` logic
 3. Spawn the CLI through `runSpawnAttempts` / `spawnAgentSync` and check availability with `agentCommandExists`, so isolation mode contains it
-4. Add its binary and env vars to `ISOLATED_AGENTS` (`src/isolation.ts`), its install step to `docker/Dockerfile`, and its name to `.github/workflows/isolation-image.yml`
+4. Add its binary and env vars to `ISOLATED_AGENTS` (`src/isolationAgents.ts`), its install step to `docker/Dockerfile`, and its name to `.github/workflows/isolation-image.yml`
