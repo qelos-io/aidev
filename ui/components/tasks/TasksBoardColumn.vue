@@ -53,8 +53,8 @@ const HINTS: Record<string, string> = {
 
 <style scoped>
 .column {
-  flex: 0 0 17rem;
-  width: 17rem;
+  flex: 1 0 13rem;
+  width: 13rem;
   display: flex;
   flex-direction: column;
   min-height: 14rem;
@@ -63,6 +63,7 @@ const HINTS: Record<string, string> = {
   background: var(--ui-bg-elevated);
   scroll-snap-align: start;
 }
+@media (max-width: 900px) { .column { flex: 0 0 17rem; width: 17rem; } }
 .col-head { display: flex; align-items: center; gap: 0.625rem; padding: 0.25rem 0.375rem 0.75rem; }
 .col-titles { flex: 1; min-width: 0; }
 .col-title { margin: 0; font-size: 0.9375rem; font-weight: 700; color: var(--ui-text-highlighted); }
