@@ -20,6 +20,9 @@ import { ClaudeRunner } from '../ai/claude';
 import { CodexRunner } from '../ai/codex';
 import type { Config } from '../types';
 
+// Isolation mode is not supported on native Windows.
+const posixOnly = { skip: process.platform === 'win32' };
+
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-iso-')));
 const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-iso-skills-')));
 
@@ -45,7 +48,7 @@ afterEach(() => {
   mock.restoreAll();
 });
 
-describe('agentContainerEnv', () => {
+describe('agentContainerEnv', posixOnly, () => {
   const host = {
     ANTHROPIC_API_KEY: 'sk-a',
     CURSOR_API_KEY: 'cur',
@@ -73,7 +76,7 @@ describe('agentContainerEnv', () => {
   });
 });
 
-describe('buildDockerRun', () => {
+describe('buildDockerRun', posixOnly, () => {
   it('mounts the repo at its host path and keeps secrets out of argv', () => {
     const run = buildDockerRun(state(), {
       command: 'claude',
@@ -114,7 +117,7 @@ describe('buildDockerRun', () => {
   });
 });
 
-describe('createIsolationState', () => {
+describe('createIsolationState', posixOnly, () => {
   it('protects the env file and the git config and hooks', () => {
     const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-iso-repo-')));
     const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
@@ -136,7 +139,7 @@ describe('createIsolationState', () => {
   });
 });
 
-describe('spawnAgent', () => {
+describe('spawnAgent', posixOnly, () => {
   it('runs through docker when isolated, and directly otherwise', async () => {
     const calls: string[] = [];
     mockSpawnBoth((cmd) => {
@@ -163,7 +166,7 @@ describe('spawnAgent', () => {
   });
 });
 
-describe('runners in isolation mode', () => {
+describe('runners in isolation mode', posixOnly, () => {
   it('looks agents up in the image, not on the host', () => {
     setIsolationState(state({ bins: new Set(['claude']) }));
     assert.equal(new ClaudeRunner().isAvailable(), true);
@@ -188,7 +191,7 @@ describe('runners in isolation mode', () => {
   });
 });
 
-describe('setupIsolation', () => {
+describe('setupIsolation', posixOnly, () => {
   it('clears isolation when it is not configured', () => {
     setIsolationState(state());
     assert.equal(setupIsolation({ agents: ['claude'] } as Config), null);
@@ -200,7 +203,7 @@ describe('setupIsolation', () => {
   });
 });
 
-describe('ensureImage', () => {
+describe('ensureImage', posixOnly, () => {
   const config = { agents: ['claude'], isolation: true } as Config;
 
   // commandExists() only looks for the file on PATH, so a stand-in is enough.
@@ -231,7 +234,7 @@ describe('ensureImage', () => {
   });
 });
 
-describe('ensureImage with a custom image', () => {
+describe('ensureImage with a custom image', posixOnly, () => {
   const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-iso-bin-'));
   fs.writeFileSync(path.join(binDir, 'docker'), '');
   const previousPath = process.env.PATH;
