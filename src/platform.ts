@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess, SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
+import { dropWithheld } from './isolationAgents';
 
 export const isWindows = process.platform === 'win32';
 
@@ -351,13 +352,7 @@ export function spawnCommandAsync(
 
 let _shellEnvCache: NodeJS.ProcessEnv | undefined;
 
-/**
- * Returns the user's full login-shell environment merged with process.env.
- * process.env always wins on conflicts, so we never lose what we already have.
- * Falls back to process.env if the shell can't be invoked (e.g. Windows).
- * Result is cached after the first call.
- */
-export function getUserShellEnv(): NodeJS.ProcessEnv {
+function readUserShellEnv(): NodeJS.ProcessEnv {
   if (isWindows) return process.env;
   if (_shellEnvCache !== undefined) return _shellEnvCache;
 
@@ -382,6 +377,16 @@ export function getUserShellEnv(): NodeJS.ProcessEnv {
 
   _shellEnvCache = process.env;
   return process.env;
+}
+
+/**
+ * Returns the user's full login-shell environment merged with process.env.
+ * process.env always wins on conflicts, so we never lose what we already have.
+ * Falls back to process.env if the shell can't be invoked (e.g. Windows).
+ * Result is cached after the first call.
+ */
+export function getUserShellEnv(): NodeJS.ProcessEnv {
+  return dropWithheld(readUserShellEnv());
 }
 
 /**

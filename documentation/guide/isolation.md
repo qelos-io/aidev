@@ -25,7 +25,7 @@ OPENCODE_MODEL=openrouter/nvidia/nemotron-3.5-lightning:free
 
 `OPENCODE_MODEL` is `openrouter/` followed by the model ID from the OpenRouter model page. Free models change over time and may keep your prompts, so check the model's data policy before using one on private code.
 
-In isolation mode, agent keys, models (`*_MODEL`) and `AIDEV_ISOLATION*` settings from `.env.aidev` and the shared file win over your shell, so a key exported in your shell profile later does not end up paying for this project. `.env.aidev` wins over the shared file. A key that neither file sets is still taken from the shell. If a file sets one Anthropic or one Codex/OpenAI credential, the shell's other credentials for that vendor are ignored.
+In isolation mode, agent keys, models (`*_MODEL`) and `AIDEV_ISOLATION*` settings from `.env.aidev` and the shared file win over your shell, so a key exported in your shell profile later does not end up paying for this project. `.env.aidev` wins over the shared file. A key that neither file sets is still taken from the shell. To keep one out, write it blank, for example `ANTHROPIC_API_KEY=`: a blank agent key, `*_MODEL`, `AIDEV_STRICT_MODEL`, `AIDEV_ISOLATION*` or `AIDEV_ENV_EXTEND` is not taken from the shell. `AIDEV_ENV_EXTEND=` also stops the file named by your shell from being loaded, and `AIDEV_ISOLATION=` turns isolation off even if your shell turns it on. If a file sets one Anthropic or one Codex/OpenAI credential, the shell's other credentials for that vendor are ignored.
 
 **4. Run as usual:**
 
