@@ -8,7 +8,7 @@ This example runs [OpenCode](https://opencode.ai) with a model from [OpenRouter]
 
 **1. Start Docker.** You need Docker on macOS or Linux (on Windows, run aidev inside WSL). `docker info` should succeed.
 
-**2. Turn isolation on** in your project's `.env.aidev`:
+**2. Turn isolation on** by answering yes in `aidev init`, or in your project's `.env.aidev`:
 
 ```bash
 AIDEV_ISOLATION=true

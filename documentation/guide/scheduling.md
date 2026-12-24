@@ -11,6 +11,12 @@ aidev schedule get
 
 The `-e <path>` option is baked into the scheduled entry itself, so each run picks up the right env file without relying on the shell environment at firing time.
 
+## With isolation mode
+
+A scheduled run uses [isolation mode](/guide/isolation) like any other, so Docker must be running when it fires, and agents need keys in the env files or a login made with `aidev isolation shell`.
+
+On macOS the schedule records your `PATH` when you run `aidev schedule set`. Run it again if you install Docker afterwards.
+
 ## Preset options (interactive picker)
 
 | Option | Expression |

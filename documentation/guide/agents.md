@@ -4,6 +4,8 @@ aidev supports multiple AI agents with automatic fallback. The first available a
 
 <AgentGrid />
 
+Agent CLIs run on your machine by default. To run them in Docker instead, see [Isolation mode](/guide/isolation).
+
 ## Supported agents
 
 | Agent | Requires |
