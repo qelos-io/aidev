@@ -13,6 +13,8 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding, type SpawnSyncRetur
 import type { AgentName, Config } from './types';
 import { parseAnthropicTokens, pickNextToken, resolveEnvPath } from './config';
 import { logger } from './logger';
+import { AGENT_RUN_TIMEOUT_MS } from './ai/base';
+import { AGENT_SCRIPT_WRAPPER, SCRIPT_OUTPUT_PREFIX, currentScripts, scriptEnv, type AgentScripts } from './agentScripts';
 import { dropWithheld, ISOLATED_AGENTS } from './isolationAgents';
 import {
   commandExists,
@@ -175,10 +177,12 @@ export interface DockerRunRequest {
   mounts?: string[];
   stdin?: boolean;
   tty?: boolean;
+  /** Bash to run around the command, in the same container. */
+  scripts?: AgentScripts;
 }
 
 export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): DockerInvocation {
-  const { command, commandArgs, cwd, mounts = [], stdin, tty } = request;
+  const { command, commandArgs, cwd, mounts = [], stdin, tty, scripts: around } = request;
   const hostEnv = dropWithheld(request.env ?? process.env);
   const agent = agentForBin(command);
   const name = `aidev-iso-${process.pid}-${++containerCounter}-${crypto.randomBytes(3).toString('hex')}`;
@@ -235,8 +239,15 @@ export function buildDockerRun(iso: IsolationState, request: DockerRunRequest): 
   };
   for (const key of Object.keys(forwarded)) args.push('-e', key);
 
-  args.push(...iso.extraDockerArgs, (agent && iso.agentImages?.[agent]) || iso.image, command, ...commandArgs);
-  return { args, env: { ...hostEnv, ...forwarded }, name };
+  const scripts = around ? scriptEnv(around) : {};
+  const wrapped = Object.keys(scripts).length > 0;
+  if (wrapped && agent) args.push('-e', `AIDEV_AGENT=${agent}`);
+  for (const key of Object.keys(scripts)) args.push('-e', key);
+
+  args.push(...iso.extraDockerArgs, (agent && iso.agentImages?.[agent]) || iso.image);
+  if (wrapped) args.push('bash', '-c', AGENT_SCRIPT_WRAPPER, 'aidev-agent');
+  args.push(command, ...commandArgs);
+  return { args, env: { ...hostEnv, ...forwarded, ...scripts }, name };
 }
 
 /** Stopping the docker client does not reliably stop the container, so remove it by name. */
@@ -244,28 +255,85 @@ function removeContainer(name: string): void {
   spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', timeout: 30_000 });
 }
 
-/** Runs an agent CLI, in the isolation container when isolation is active. */
+const EXIT_GRACE_MS = 2000;
+
+const hasScripts = (scripts: AgentScripts) => scripts.before.length > 0 || scripts.after.length > 0;
+
+/** Runs one command, wrapped in `scripts`, in a container or on the host. */
+async function spawnWithScripts(
+  command: string,
+  args: string[],
+  scripts: AgentScripts,
+  options: SpawnAsyncOptions & { mounts?: string[] },
+): Promise<SpawnAsyncResult> {
+  const wrapped = hasScripts(scripts);
+  const spawnOptions = wrapped ? { ...options, exitGraceMs: EXIT_GRACE_MS } : options;
+
+  let result: SpawnAsyncResult;
+  if (!state) {
+    if (!wrapped) return spawnCommandAsync(command, args, options);
+    if (!commandExists('bash')) {
+      return failed('Before/after agent scripts need bash on PATH.');
+    }
+    const agent = agentForBin(command);
+    result = await spawnCommandAsync('bash', ['-c', AGENT_SCRIPT_WRAPPER, 'aidev-agent', command, ...args], {
+      ...spawnOptions,
+      env: { ...(options.env ?? process.env), ...scriptEnv(scripts), ...(agent ? { AIDEV_AGENT: agent } : {}) },
+    });
+  } else {
+    const run = buildDockerRun(state, {
+      command,
+      commandArgs: args,
+      cwd: options.cwd ?? process.cwd(),
+      env: options.env,
+      mounts: [...(options.mounts ?? [])],
+      stdin: !!options.input,
+      scripts,
+    });
+    result = await spawnCommandAsync('docker', run.args, { ...spawnOptions, env: run.env });
+    if (result.aborted || result.error) removeContainer(run.name);
+  }
+
+  if (wrapped) {
+    for (const line of result.stderr.split('\n')) {
+      if (line.startsWith(SCRIPT_OUTPUT_PREFIX) || line.startsWith('[aidev] ')) logger.info(line);
+    }
+  }
+  return result;
+}
+
+function failed(message: string): SpawnAsyncResult {
+  logger.error(message);
+  return { status: 1, stdout: '', stderr: message, aborted: false };
+}
+
+/** Starts an agent CLI, with the configured scripts around it. */
 export async function spawnAgent(
   command: string,
   args: string[],
   options: SpawnAsyncOptions & { mounts?: string[] } = {},
 ): Promise<SpawnAsyncResult> {
-  if (!state) return spawnCommandAsync(command, args, options);
-
-  const run = buildDockerRun(state, {
-    command,
-    commandArgs: args,
-    cwd: options.cwd ?? process.cwd(),
-    env: options.env,
-    mounts: [...(options.mounts ?? [])],
-    stdin: !!options.input,
-  });
-  const result = await spawnCommandAsync('docker', run.args, { ...options, env: run.env });
-  if (result.aborted || result.error) removeContainer(run.name);
-  return result;
+  let scripts: AgentScripts;
+  try {
+    scripts = currentScripts();
+  } catch (err) {
+    return failed(err instanceof Error ? err.message : String(err));
+  }
+  return spawnWithScripts(command, args, scripts, options);
 }
 
-/** Synchronous variant for the short helper calls (create a chat, check auth). */
+/**
+ * Runs scripts on their own, where the agent would run: for an in-process agent,
+ * and for a task's "after" script. `agentExitCode` is what "after" scripts see.
+ */
+export async function runScripts(
+  scripts: AgentScripts,
+  { cwd = process.cwd(), agentExitCode = 0 } = {},
+): Promise<SpawnAsyncResult> {
+  if (!hasScripts(scripts)) return { status: 0, stdout: '', stderr: '', aborted: false };
+  return spawnWithScripts('sh', ['-c', `exit ${Math.trunc(agentExitCode)}`], scripts, { cwd, timeout: AGENT_RUN_TIMEOUT_MS });
+}
+
 export function spawnAgentSync(
   command: string,
   args: string[],

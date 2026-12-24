@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as dotenv from 'dotenv';
-import { envVal, renderEnv, ensureGitignore, ensureCursorignore, ensureHooksBoilerplate, getWindowsCursorInitMessage, isAidevAssetsGitignored, isolationDefault, preservedEnvLines, isolationKeyHints, Answers } from '../commands/init';
+import { envVal, renderEnv, ensureGitignore, ensureCursorignore, ensureHooksBoilerplate, getWindowsCursorInitMessage, isAidevAssetsGitignored, isolationDefault, preservedEnvLines, isolationKeyHints, envScript, Answers } from '../commands/init';
 import { MCP_GITIGNORE_RULES } from '../mcp';
 
 // ─── envVal ──────────────────────────────────────────────────────────────────
@@ -1148,5 +1148,20 @@ describe('init and isolation mode', () => {
       'cursor: CURSOR_API_KEY',
       'anthropic-sdk: not available in isolation mode',
     ]);
+  });
+});
+
+describe('init and agent scripts', () => {
+  it('stores a script so that dotenv reads it back unchanged', () => {
+    for (const script of ['.aidev/setup.sh', 'npm ci', 'echo "a b" # c', "echo 'x'", 'echo "it\'s"', 'printf "a\\n"', 'a\nb']) {
+      assert.equal(dotenv.parse(`K=${envScript(script)}`).K, script, script);
+    }
+    assert.throws(() => envScript(`echo "'\`"`), /\.sh file/);
+  });
+
+  it('writes the scripts, or an example as a comment', () => {
+    const written = dotenv.parse(renderEnv({ ...baseAnswers, beforeAgentRun: 'npm ci', afterAgentRun: '' }));
+    assert.equal(written.AIDEV_BEFORE_AGENT_RUN, 'npm ci');
+    assert.equal(written.AIDEV_AFTER_AGENT_RUN, undefined);
   });
 });

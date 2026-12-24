@@ -165,6 +165,14 @@ Use `aidev tasks list --remote -o json` to look up related tickets.
 
 `aidev tasks help` lists the other task commands.
 
+## Scripts before and after the agent
+
+Set `AIDEV_BEFORE_AGENT_RUN` / `AIDEV_AFTER_AGENT_RUN` to bash or the path of a `.sh` file, or use the hooks file, to run scripts in the agent's container. See [Bash around the agent](./hooks.md#bash-around-the-agent).
+
+```bash
+AIDEV_BEFORE_AGENT_RUN=.aidev/before-agent.sh
+```
+
 ## MCP servers
 
 [MCP configuration](./mcp.md) works as usual, but the servers start inside the container:

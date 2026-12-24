@@ -199,6 +199,10 @@ export interface Config {
   isolationEnv?: string[];
   /** Pass the task provider settings into the container (env `AIDEV_ISOLATION_PROVIDER_ACCESS`, default true). */
   isolationProviderAccess?: boolean;
+  /** Bash, or a `.sh` path, run before each agent call (env `AIDEV_BEFORE_AGENT_RUN`). */
+  beforeAgentRun?: string;
+  /** Bash, or a `.sh` path, run after each agent call (env `AIDEV_AFTER_AGENT_RUN`). */
+  afterAgentRun?: string;
   /** Use the image with a headless browser (env `AIDEV_ISOLATION_BROWSER`, default true). */
   isolationBrowser?: boolean;
   /** Hook rtk into the agents to shorten command output (env `AIDEV_ISOLATION_RTK`, default true). */

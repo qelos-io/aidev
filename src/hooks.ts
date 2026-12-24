@@ -15,6 +15,11 @@ export interface RunContext {
 }
 
 export interface TaskContext {
+  /**
+   * Set it in the "before" hook to run a script before the task's agent calls, or return it
+   * from the "after" hook to run one then. Inline bash or the path of a `.sh` file.
+   */
+  execScript?: string;
   task: Task;
   config: Config;
   branchName: string;
@@ -42,6 +47,11 @@ export interface ResolveConflictsContext {
 }
 
 export interface NonCodeTaskContext {
+  /**
+   * Set it in the "before" hook to run a script before the task's agent calls, or return it
+   * from the "after" hook to run one then. Inline bash or the path of a `.sh` file.
+   */
+  execScript?: string;
   task: Task;
   config: Config;
   prompt: string;
@@ -91,6 +101,13 @@ export interface HookVM {
 // ─── Hook function signatures ────────────────────────────────────────────────
 
 export interface AidevHooks {
+  /**
+   * Bash, or a `.sh` path, run before each agent call, in the agent's container in isolation
+   * mode. What it exports reaches the agent; if a command fails, the agent does not start.
+   */
+  beforeAgentRun?: string;
+  /** Bash, or a `.sh` path, run after each agent call, whatever its result. */
+  afterAgentRun?: string;
   /** Called before the run loop starts processing tasks */
   beforeRun?(context: RunContext, vm: HookVM): Promise<RunContext | void>;
   /** Called after the run loop finishes processing all tasks */
@@ -98,7 +115,7 @@ export interface AidevHooks {
   /** Called before each task is implemented (code tasks) */
   beforeEachTask?(context: TaskContext, vm: HookVM): Promise<TaskContext | void>;
   /** Called after each task is implemented (code tasks) */
-  afterEachTask?(context: TaskContext & { success: boolean }, vm: HookVM): Promise<void>;
+  afterEachTask?(context: TaskContext & { success: boolean }, vm: HookVM): Promise<{ execScript?: string } | void>;
   /**
    * Called before the follow-up prompt ("continue if you haven't finished") is sent to the agent
    * in the same session as a code task's first run. Return a modified context to change the
@@ -112,7 +129,7 @@ export interface AidevHooks {
   /** Called before each non-code task is executed */
   beforeNonCodeTask?(context: NonCodeTaskContext, vm: HookVM): Promise<NonCodeTaskContext | void>;
   /** Called after each non-code task is executed */
-  afterNonCodeTask?(context: NonCodeTaskContext & { success: boolean; output: string }, vm: HookVM): Promise<void>;
+  afterNonCodeTask?(context: NonCodeTaskContext & { success: boolean; output: string }, vm: HookVM): Promise<{ execScript?: string } | void>;
   /** Called before a thinking task is analyzed and planned */
   beforeThinkingTask?(context: ThinkingTaskContext, vm: HookVM): Promise<ThinkingTaskContext | void>;
   /** Called after all sub-tasks of a thinking task complete */
@@ -130,6 +147,9 @@ export interface AidevHooks {
   afterComment?(context: CommentContext, vm: HookVM): Promise<void>;
 }
 
+/** Hooks that are a string of bash, not a function. */
+const SCRIPT_HOOKS = new Set(['beforeAgentRun', 'afterAgentRun']);
+
 // ─── Loader ──────────────────────────────────────────────────────────────────
 
 /**
@@ -138,7 +158,7 @@ export interface AidevHooks {
  * Returns an empty object if no hooks file is configured or found. Exports that are not
  * known hook names are stripped so the returned object only contains hook functions.
  */
-export function loadHooks(hooksPath: string): AidevHooks {
+export function loadHooks(hooksPath: string, { quiet = false } = {}): AidevHooks {
   if (!hooksPath) return {};
 
   const resolved = path.isAbsolute(hooksPath)
@@ -175,6 +195,7 @@ export function loadHooks(hooksPath: string): AidevHooks {
       'beforeThinkingTask', 'afterThinkingTask',
       'beforeReviewTask', 'afterReviewTask',
       'beforeComment', 'afterComment',
+      ...SCRIPT_HOOKS,
     ]);
 
     // Keep only known hook names; drop unknown keys and non-functions
@@ -184,13 +205,17 @@ export function loadHooks(hooksPath: string): AidevHooks {
         continue;
       }
       const val = (hooks as Record<string, unknown>)[key];
-      if (typeof val !== 'function') {
+      if (SCRIPT_HOOKS.has(key)) {
+        if (typeof val !== 'string') logger.warn(`Hook "${key}" must be a string of bash — ignoring`);
+        if (typeof val !== 'string' || !val.trim()) delete (hooks as Record<string, unknown>)[key];
+      } else if (typeof val !== 'function') {
         logger.warn(`Hook "${key}" is not a function — ignoring`);
         delete (hooks as Record<string, unknown>)[key];
       }
     }
 
-    const loaded = Object.keys(hooks).filter((k) => validKeys.has(k) && typeof (hooks as Record<string, unknown>)[k] === 'function');
+    const loaded = Object.keys(hooks).filter((k) => validKeys.has(k));
+    if (quiet) return hooks;
     if (loaded.length > 0) {
       logger.info(`Hooks loaded: ${loaded.join(', ')}`);
     } else {
@@ -243,7 +268,7 @@ export function createHookVM(
  */
 export async function executeHook<T>(
   hooks: AidevHooks,
-  hookName: keyof AidevHooks,
+  hookName: Exclude<keyof AidevHooks, 'beforeAgentRun' | 'afterAgentRun'>,
   context: T,
   vm: HookVM
 ): Promise<T> {

@@ -10,6 +10,7 @@ import { DevinRunner } from './devin';
 import { OpencodeRunner } from './opencode';
 import { logger } from '../logger';
 import { setupIsolation } from '../isolation';
+import { configureAgentScripts } from '../agentScripts';
 
 const registry: Record<string, AIRunner> = {
   aider: new AiderRunner(),
@@ -25,6 +26,7 @@ const registry: Record<string, AIRunner> = {
 export function createRunners(config: Config): AIRunner[] {
   // Must precede every isAvailable() call: it decides where agents are looked up.
   setupIsolation(config);
+  configureAgentScripts(config);
   const runners = config.agents.map((name) => registry[name]);
   const available = runners.filter((r) => r.isAvailable()).map((r) => r.name);
   const unavailable = runners.filter((r) => !r.isAvailable()).map((r) => r.name);

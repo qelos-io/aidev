@@ -130,6 +130,7 @@ ${b('CONFIG')}  ${d('.env.aidev in your project directory')}
   ${d('CLICKUP_API_KEY')}      ClickUp personal API token
   ${d('CLICKUP_TEAM_ID')}      Workspace / team ID
   ${d('CLICKUP_TAG')}          Tag used to filter tasks ${d('(default: folder name)')}
+  ${d('AIDEV_BEFORE_AGENT_RUN')} / ${d('AIDEV_AFTER_AGENT_RUN')}   Bash or a .sh file run around each agent call
   ${d('AGENTS')}               Agent order: ${c('claude,cursor')} ${d('| antigravity | cursor | devin | …')}
   ${d('DEV_NOTES_MODE')}       ${c('smart')} ${d('(default) | always')}
   ${d('AIDEV_TRIGGER_WORD')}   Trigger word to re-process a skipped task ${d('(default: aidev-continue)')}

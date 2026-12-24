@@ -180,6 +180,9 @@ interface ClickUpMember {
 }
 
 export interface Answers {
+  /** Bash, or a `.sh` path, to run around each agent call. */
+  beforeAgentRun?: string;
+  afterAgentRun?: string;
   /** Run agents in Docker. Unset leaves it to the other env sources (off by default). */
   isolation?: boolean;
   provider: 'clickup' | 'jira' | 'linear' | 'local' | 'monday' | 'trello';
@@ -379,6 +382,14 @@ export function envVal(val: string): string {
   return /[\s#"']/.test(val) ? `"${val.replace(/"/g, '\\"')}"` : val;
 }
 
+/** A script as an env value. dotenv does not unescape `\"`, so pick a quote it lacks. */
+export function envScript(val: string): string {
+  if (!/[\s#"'`]/.test(val)) return val;
+  const quote = ['"', "'", '`'].find((q) => !val.includes(q) && !(q === '"' && val.includes('\\n')));
+  if (!quote) throw new Error('A script using all of " \' ` cannot be stored inline: save it as a .sh file.');
+  return `${quote}${val}${quote}`;
+}
+
 function line(key: string, val: string): string | null {
   return val ? `${key}=${envVal(val)}` : null;
 }
@@ -463,6 +474,11 @@ export function renderEnv(a: Answers): string {
     `# AIDEV_ISOLATION: run the agent CLIs inside a Docker container. Agents then need an API key`,
     `# or \`aidev isolation shell\`; see https://qelos-io.github.io/aidev/guide/isolation`,
     a.isolation === undefined ? `# AIDEV_ISOLATION=false` : `AIDEV_ISOLATION=${a.isolation}`,
+    ``,
+    `# Scripts run before / after each agent call: bash, or the path of a .sh file.`,
+    `# In isolation mode they run in the agent's container, otherwise on this machine.`,
+    a.beforeAgentRun ? `AIDEV_BEFORE_AGENT_RUN=${envScript(a.beforeAgentRun)}` : `# AIDEV_BEFORE_AGENT_RUN=.aidev/before-agent.sh`,
+    a.afterAgentRun ? `AIDEV_AFTER_AGENT_RUN=${envScript(a.afterAgentRun)}` : `# AIDEV_AFTER_AGENT_RUN=.aidev/after-agent.sh`,
     ``,
     ...(a.agents.split(',').map((s) => s.trim()).includes('claude')
       ? [
@@ -920,6 +936,28 @@ export async function initCommand(): Promise<void> {
       if (!commandExists('docker')) logger.warn('Docker was not found on PATH. Install it before running aidev.');
     }
 
+    // ── Scripts around the agent ────────────────────────────
+    section('Agent scripts (optional)');
+    console.log(chalk.dim(
+      `  Run something before or after each agent call: a command, or the path of a .sh file.\n` +
+      `  ${isolate ? 'They run inside the container.' : 'They run on this machine.'}`,
+    ));
+    const askScript = async (when: string, current: string): Promise<string> => {
+      for (;;) {
+        const value = await ask(rl, `${when} the agent ${hint(current ? "'none' to remove" : 'blank to skip')}`, current);
+        if (value === 'none') return '';
+        try {
+          envScript(value);
+          return value;
+        } catch (err) {
+          console.log(chalk.yellow(`  ${(err as Error).message}`));
+          current = '';
+        }
+      }
+    };
+    const beforeAgentRun = await askScript('Before', existing.AIDEV_BEFORE_AGENT_RUN || '');
+    const afterAgentRun = await askScript('After', existing.AIDEV_AFTER_AGENT_RUN || '');
+
     // ── Validate agent permissions ──────────────────────────
     section('Agent permissions');
     // In isolation mode the CLIs need not be installed here; still set up the ones that are.
@@ -1242,6 +1280,8 @@ export async function initCommand(): Promise<void> {
       skillsBranch,
       skillsSubdir,
       isolation,
+      beforeAgentRun,
+      afterAgentRun,
     };
 
     ensureGitignore();

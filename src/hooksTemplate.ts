@@ -15,6 +15,8 @@ export const HOOK_NAMES: string[] = [
   'afterReviewTask',
   'beforeComment',
   'afterComment',
+  'beforeAgentRun',
+  'afterAgentRun',
 ];
 
 export function generateFullHooksFile(): string {
@@ -37,6 +39,8 @@ interface RunContext {
 }
 
 interface TaskContext {
+  /** Bash, or a .sh path, to run before this task's agent calls. */
+  execScript?: string;
   task: { id: string; name: string; description: string; status: string; url: string; tags: string[] };
   config: Record<string, unknown>;
   branchName: string;
@@ -62,6 +66,8 @@ interface ResolveConflictsContext {
 }
 
 interface NonCodeTaskContext {
+  /** Bash, or a .sh path, to run before this task's agent calls. */
+  execScript?: string;
   task: { id: string; name: string; description: string; status: string; url: string; tags: string[] };
   config: Record<string, unknown>;
   prompt: string;
@@ -97,6 +103,14 @@ interface HookVM {
   log: { info(msg: string): void; warn(msg: string): void; error(msg: string): void };
 }
 
+// ─── Bash around the agent: inline, or the path of a .sh file ────────────────
+
+/** Bash run before each agent call (in the container in isolation mode). AI idea: install dependencies or start a test database. */
+export const beforeAgentRun = '';
+
+/** Bash run after each agent call; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */
+export const afterAgentRun = '';
+
 // ─── Hooks (fill in — ask an AI: "implement beforeEachTask to append X to the prompt") ─
 
 /** Once before any task. AI idea: log counts, or throw if CI env var is missing. */
@@ -115,7 +129,7 @@ export async function beforeEachTask(_context: TaskContext, _vm: HookVM): Promis
 }
 
 /** After a code task completes the success path (push + review). */
-export async function afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<void> {
+export async function afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<{ execScript?: string } | void> {
   return;
 }
 
@@ -140,7 +154,7 @@ export async function beforeNonCodeTask(_context: NonCodeTaskContext, _vm: HookV
 }
 
 /** After non-code task; context.output is the agent response text posted to the ticket. */
-export async function afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<void> {
+export async function afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<{ execScript?: string } | void> {
   return;
 }
 
@@ -197,8 +211,8 @@ const HOOK_STUBS: Record<string, HookStub> = {
     objectMethod: `  /** Before each code task AI run. AI idea: append coding standards or repo-specific rules to context.prompt. */\n  async beforeEachTask(_context: TaskContext, _vm: HookVM): Promise<TaskContext | void> {\n    return;\n  },\n`,
   },
   afterEachTask: {
-    namedExport: `/** After a code task completes the success path (push + review). */\nexport async function afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<void> {\n  return;\n}\n`,
-    objectMethod: `  /** After a code task completes the success path (push + review). */\n  async afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<void> {\n    return;\n  },\n`,
+    namedExport: `/** After a code task completes the success path (push + review). */\nexport async function afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<{ execScript?: string } | void> {\n  return;\n}\n`,
+    objectMethod: `  /** After a code task completes the success path (push + review). */\n  async afterEachTask(_context: TaskContext & { success: boolean }, _vm: HookVM): Promise<{ execScript?: string } | void> {\n    return;\n  },\n`,
   },
   beforeContinueTask: {
     namedExport: `/** Before the "continue if you haven't finished" follow-up in the same agent session. AI idea: demand tests/lint pass, or set context.prompt = '' to skip. */\nexport async function beforeContinueTask(_context: ContinueTaskContext, _vm: HookVM): Promise<ContinueTaskContext | void> {\n  return;\n}\n`,
@@ -217,8 +231,8 @@ const HOOK_STUBS: Record<string, HookStub> = {
     objectMethod: `  /** Before non-code task AI run. AI idea: format context.prompt for ticket-style replies. */\n  async beforeNonCodeTask(_context: NonCodeTaskContext, _vm: HookVM): Promise<NonCodeTaskContext | void> {\n    return;\n  },\n`,
   },
   afterNonCodeTask: {
-    namedExport: `/** After non-code task; context.output is the agent response text posted to the ticket. */\nexport async function afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<void> {\n  return;\n}\n`,
-    objectMethod: `  /** After non-code task; context.output is the agent response text posted to the ticket. */\n  async afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<void> {\n    return;\n  },\n`,
+    namedExport: `/** After non-code task; context.output is the agent response text posted to the ticket. */\nexport async function afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<{ execScript?: string } | void> {\n  return;\n}\n`,
+    objectMethod: `  /** After non-code task; context.output is the agent response text posted to the ticket. */\n  async afterNonCodeTask(_context: NonCodeTaskContext & { success: boolean; output: string }, _vm: HookVM): Promise<{ execScript?: string } | void> {\n    return;\n  },\n`,
   },
   beforeThinkingTask: {
     namedExport: `/** After the plan exists, before subtasks run. AI idea: rewrite subtask descriptions for clarity. */\nexport async function beforeThinkingTask(_context: ThinkingTaskContext, _vm: HookVM): Promise<ThinkingTaskContext | void> {\n  return;\n}\n`,
@@ -239,6 +253,14 @@ const HOOK_STUBS: Record<string, HookStub> = {
   beforeComment: {
     namedExport: `/** Before a comment is posted. Return modified context to change the text; throw to suppress. */\nexport async function beforeComment(_context: CommentContext, _vm: HookVM): Promise<CommentContext | void> {\n  return;\n}\n`,
     objectMethod: `  /** Before a comment is posted. Return modified context to change the text; throw to suppress. */\n  async beforeComment(_context: CommentContext, _vm: HookVM): Promise<CommentContext | void> {\n    return;\n  },\n`,
+  },
+  beforeAgentRun: {
+    namedExport: `/** Bash run before each agent call (in the container in isolation mode). AI idea: install dependencies or start a test database. */\nexport const beforeAgentRun = '';\n`,
+    objectMethod: `  /** Bash run before each agent call (in the container in isolation mode). AI idea: install dependencies or start a test database. */\n  beforeAgentRun: '',\n`,
+  },
+  afterAgentRun: {
+    namedExport: `/** Bash run after each agent call; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */\nexport const afterAgentRun = '';\n`,
+    objectMethod: `  /** Bash run after each agent call; $AIDEV_AGENT_EXIT_CODE is its result. AI idea: run the tests or stop services. */\n  afterAgentRun: '',\n`,
   },
   afterComment: {
     namedExport: `/** After a comment has been posted. AI idea: append a signature or log the event. */\nexport async function afterComment(_context: CommentContext, _vm: HookVM): Promise<void> {\n  return;\n}\n`,
