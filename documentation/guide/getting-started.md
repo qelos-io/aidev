@@ -19,7 +19,7 @@ cd my-project
 aidev init
 ```
 
-The wizard asks for your task provider credentials, git settings, and preferred AI agents.
+The wizard asks for your task provider credentials, git settings, preferred AI agents, and whether to run them [inside Docker](/guide/isolation).
 
 ::: tip Init wizard coverage
 `aidev init` supports **ClickUp, Jira, Linear, Local, Monday.com, and Trello**. For **Notion**, create `.env.aidev` manually using `.env.aidev.example` as a template (see [Configuration](/guide/configuration)).

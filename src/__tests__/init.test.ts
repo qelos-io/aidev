@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as dotenv from 'dotenv';
-import { envVal, renderEnv, ensureGitignore, ensureCursorignore, ensureHooksBoilerplate, getWindowsCursorInitMessage, isAidevAssetsGitignored, Answers } from '../commands/init';
+import { envVal, renderEnv, ensureGitignore, ensureCursorignore, ensureHooksBoilerplate, getWindowsCursorInitMessage, isAidevAssetsGitignored, isolationDefault, preservedEnvLines, isolationKeyHints, Answers } from '../commands/init';
 import { MCP_GITIGNORE_RULES } from '../mcp';
 
 // ─── envVal ──────────────────────────────────────────────────────────────────
@@ -1105,5 +1105,48 @@ describe('ensureCursorignore', () => {
       assert.equal(lines.length, 2);
       assert.ok(lines.every((l) => l.startsWith('!/')));
     });
+  });
+});
+
+// ─── isolation ───────────────────────────────────────────────────────────────
+
+describe('init and isolation mode', () => {
+  it('writes the answer, and only a comment when nothing turns it on', () => {
+    assert.equal(dotenv.parse(renderEnv({ ...baseAnswers, isolation: true })).AIDEV_ISOLATION, 'true');
+    assert.equal(dotenv.parse(renderEnv({ ...baseAnswers, isolation: false })).AIDEV_ISOLATION, 'false');
+    assert.equal(dotenv.parse(renderEnv(baseAnswers)).AIDEV_ISOLATION, undefined);
+  });
+
+  it('defaults to what the project or its global file already says', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aidev-init-iso-'));
+    const previous = process.env.AIDEV_ISOLATION;
+    delete process.env.AIDEV_ISOLATION;
+    try {
+      fs.writeFileSync(path.join(dir, 'global'), 'AIDEV_ISOLATION=true\n');
+      assert.equal(isolationDefault({}, 'global', dir), true);
+      assert.equal(isolationDefault({ AIDEV_ISOLATION: 'false' }, 'global', dir), false);
+      assert.equal(isolationDefault({}, '', dir), false);
+    } finally {
+      if (previous !== undefined) process.env.AIDEV_ISOLATION = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps keys, models and blank entries that reconfiguring would drop', () => {
+    const existing = {
+      ANTHROPIC_API_KEY: '', OPENROUTER_API_KEY: 'sk-or-x', CODEX_MODEL: 'm', AIDEV_ISOLATION_RTK: 'false',
+      AIDEV_ISOLATION: 'true', CLAUDE_MODEL: 'old', SOMETHING_ELSE: 'y',
+    };
+    const rendered = renderEnv({ ...baseAnswers, agents: 'claude', claudeModel: 'opus', isolation: true });
+    assert.deepEqual(preservedEnvLines(existing, rendered), [
+      'ANTHROPIC_API_KEY=', 'OPENROUTER_API_KEY=sk-or-x', 'CODEX_MODEL=m', 'AIDEV_ISOLATION_RTK=false',
+    ]);
+  });
+
+  it('says how each picked agent signs in', () => {
+    assert.deepEqual(isolationKeyHints(['cursor', 'anthropic-sdk']), [
+      'cursor: CURSOR_API_KEY',
+      'anthropic-sdk: not available in isolation mode',
+    ]);
   });
 });

@@ -12,6 +12,9 @@ import { commandExists, isWindows } from '../platform';
 import { generateFullHooksFile } from '../hooksTemplate';
 import { MCP_GITIGNORE_RULES } from '../mcp';
 import { isGitUrl } from '../skills-source';
+import { resolveEnvPath } from '../config';
+import { ISOLATED_AGENTS } from '../isolationAgents';
+import type { AgentName } from '../types';
 import chalk from 'chalk';
 
 const VALID_AGENTS = ['antigravity', 'anthropic-sdk', 'claude', 'codex', 'cursor', 'devin', 'opencode'] as const;
@@ -177,6 +180,8 @@ interface ClickUpMember {
 }
 
 export interface Answers {
+  /** Run agents in Docker. Unset leaves it to the other env sources (off by default). */
+  isolation?: boolean;
   provider: 'clickup' | 'jira' | 'linear' | 'local' | 'monday' | 'trello';
   // ClickUp
   clickupApiKey: string;
@@ -455,6 +460,10 @@ export function renderEnv(a: Answers): string {
     `# Agents to use, in fallback order (comma-separated: antigravity, anthropic-sdk, claude, codex, cursor, devin, opencode)`,
     `AGENTS=${a.agents}`,
     ``,
+    `# AIDEV_ISOLATION: run the agent CLIs inside a Docker container. Agents then need an API key`,
+    `# or \`aidev isolation shell\`; see https://qelos-io.github.io/aidev/guide/isolation`,
+    a.isolation === undefined ? `# AIDEV_ISOLATION=false` : `AIDEV_ISOLATION=${a.isolation}`,
+    ``,
     ...(a.agents.split(',').map((s) => s.trim()).includes('claude')
       ? [
           `# Claude CLI runner — model passed to \`claude --model\`.`,
@@ -551,6 +560,41 @@ export function renderEnv(a: Answers): string {
     ``,
   ];
   return lines.filter((l) => l !== null).join('\n');
+}
+
+const isOn = (value: string | undefined) => ['true', '1', 'yes', 'docker'].includes((value || '').trim().toLowerCase());
+
+/** Whether isolation is already on for this project, as `loadConfig` would see it. */
+export function isolationDefault(existing: Record<string, string>, envExtend: string, dir = process.cwd()): boolean {
+  if (existing.AIDEV_ISOLATION !== undefined) return isOn(existing.AIDEV_ISOLATION);
+  const file = envExtend ? resolveEnvPath(envExtend, dir) : '';
+  const extended = file && fs.existsSync(file) ? dotenv.parse(fs.readFileSync(file, 'utf8')) : {};
+  return isOn(extended.AIDEV_ISOLATION) || isOn(process.env.AIDEV_ISOLATION);
+}
+
+/**
+ * Lines of an existing env file that reconfiguring must not drop: agent keys,
+ * models and isolation settings the wizard does not ask about. A blank value is
+ * kept too, as in isolation mode it means "don't pass this variable".
+ */
+export function preservedEnvLines(existing: Record<string, string>, rendered: string): string[] {
+  const written = dotenv.parse(rendered);
+  const agentKeys = new Set(Object.values(ISOLATED_AGENTS).flatMap((spec) => [...spec!.env, ...spec!.auth]));
+  return Object.entries(existing)
+    .filter(([key]) => !(key in written) && key !== 'AIDEV_ISOLATION')
+    .filter(([key]) =>
+      agentKeys.has(key) || key.endsWith('_MODEL') || key.startsWith('AIDEV_ISOLATION') || key === 'AIDEV_STRICT_MODEL')
+    .map(([key, value]) => `${key}=${envVal(value)}`);
+}
+
+/** How each agent signs in inside the container, for the ones that were picked. */
+export function isolationKeyHints(agents: string[]): string[] {
+  return agents.map((agent) => {
+    const spec = ISOLATED_AGENTS[agent as AgentName];
+    if (!spec) return `${agent}: not available in isolation mode`;
+    const keys = spec.auth.length > 3 ? `${spec.auth.slice(0, 3).join(', ')}, ...` : spec.auth.join(' or ');
+    return `${agent}: ${keys}`;
+  });
 }
 
 export function printGhSuggestion(remote: string): void {
@@ -862,9 +906,27 @@ export async function initCommand(): Promise<void> {
       );
     }
 
+    // ── Isolation ───────────────────────────────────────────
+    section('Isolation (optional)');
+    console.log(chalk.dim(`  Run the agent CLIs inside a Docker container instead of directly on this machine.`));
+    const wasIsolated = isolationDefault(existing, aidevEnvExtend);
+    const isolate = (await choose(rl, 'Run agents in Docker', ['yes', 'no'], wasIsolated ? 'yes' : 'no')) === 'yes';
+    // "no" is only written when something else would turn it on.
+    const isolation = isolate ? true : wasIsolated ? false : undefined;
+    if (isolate) {
+      console.log(chalk.dim(`  The container does not see your logins. Give each agent a key in .env.aidev or`));
+      console.log(chalk.dim(`  your global env file, or log in once with \`aidev isolation shell <agent>\`:`));
+      for (const hintLine of isolationKeyHints(agentList)) console.log(chalk.dim(`    ${hintLine}`));
+      if (!commandExists('docker')) logger.warn('Docker was not found on PATH. Install it before running aidev.');
+    }
+
     // ── Validate agent permissions ──────────────────────────
     section('Agent permissions');
-    await validateAgentPermissions(agentList, rl);
+    // In isolation mode the CLIs need not be installed here; still set up the ones that are.
+    await validateAgentPermissions(
+      isolate ? agentList.filter((a) => ISOLATED_AGENTS[a as AgentName]?.bins.some((bin) => commandExists(bin))) : agentList,
+      rl,
+    );
 
     const devNotesMode = await choose(
       rl,
@@ -1179,12 +1241,16 @@ export async function initCommand(): Promise<void> {
       skillsSource,
       skillsBranch,
       skillsSubdir,
+      isolation,
     };
 
     ensureGitignore();
     ensureCursorignore();
     ensureHooksBoilerplate();
-    fs.writeFileSync(dest, renderEnv(answers), 'utf8');
+    const rendered = renderEnv(answers);
+    const kept = preservedEnvLines(existing, rendered);
+    const keptBlock = kept.length > 0 ? `\n# Kept from your previous .env.aidev\n${kept.join('\n')}\n` : '';
+    fs.writeFileSync(dest, rendered + keptBlock, 'utf8');
     console.log();
     logger.success(`.env.aidev written to ${dest}`);
     logger.info(`Agents: ${agents} ${dim('(first = primary, rest = fallback)')}`);
