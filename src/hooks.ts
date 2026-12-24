@@ -15,6 +15,11 @@ export interface RunContext {
 }
 
 export interface TaskContext {
+  /**
+   * Set it in the "before" hook to run a script before the task's agent calls, or return it
+   * from the "after" hook to run one then. Inline bash or the path of a `.sh` file.
+   */
+  execScript?: string;
   task: Task;
   config: Config;
   branchName: string;
@@ -42,6 +47,11 @@ export interface ResolveConflictsContext {
 }
 
 export interface NonCodeTaskContext {
+  /**
+   * Set it in the "before" hook to run a script before the task's agent calls, or return it
+   * from the "after" hook to run one then. Inline bash or the path of a `.sh` file.
+   */
+  execScript?: string;
   task: Task;
   config: Config;
   prompt: string;
@@ -92,11 +102,11 @@ export interface HookVM {
 
 export interface AidevHooks {
   /**
-   * Bash run inside the agent's container before each agent call (isolation mode only).
-   * What it exports reaches the agent; if a command fails, the agent does not start.
+   * Bash, or a `.sh` path, run before each agent call, in the agent's container in isolation
+   * mode. What it exports reaches the agent; if a command fails, the agent does not start.
    */
   beforeAgentRun?: string;
-  /** Bash run in the same container after the agent, whatever its result. */
+  /** Bash, or a `.sh` path, run after each agent call, whatever its result. */
   afterAgentRun?: string;
   /** Called before the run loop starts processing tasks */
   beforeRun?(context: RunContext, vm: HookVM): Promise<RunContext | void>;
@@ -105,7 +115,7 @@ export interface AidevHooks {
   /** Called before each task is implemented (code tasks) */
   beforeEachTask?(context: TaskContext, vm: HookVM): Promise<TaskContext | void>;
   /** Called after each task is implemented (code tasks) */
-  afterEachTask?(context: TaskContext & { success: boolean }, vm: HookVM): Promise<void>;
+  afterEachTask?(context: TaskContext & { success: boolean }, vm: HookVM): Promise<{ execScript?: string } | void>;
   /**
    * Called before the follow-up prompt ("continue if you haven't finished") is sent to the agent
    * in the same session as a code task's first run. Return a modified context to change the
@@ -119,7 +129,7 @@ export interface AidevHooks {
   /** Called before each non-code task is executed */
   beforeNonCodeTask?(context: NonCodeTaskContext, vm: HookVM): Promise<NonCodeTaskContext | void>;
   /** Called after each non-code task is executed */
-  afterNonCodeTask?(context: NonCodeTaskContext & { success: boolean; output: string }, vm: HookVM): Promise<void>;
+  afterNonCodeTask?(context: NonCodeTaskContext & { success: boolean; output: string }, vm: HookVM): Promise<{ execScript?: string } | void>;
   /** Called before a thinking task is analyzed and planned */
   beforeThinkingTask?(context: ThinkingTaskContext, vm: HookVM): Promise<ThinkingTaskContext | void>;
   /** Called after all sub-tasks of a thinking task complete */

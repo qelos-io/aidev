@@ -36,7 +36,20 @@ export function readEnvFile(cwd: string): EnvFileResult {
 // Mirrors the quoting rule used by src/commands/init.ts so writes from the UI
 // match the format `aidev init` emits.
 export function escapeEnvValue(val: string): string {
-  return /[\s#"']/.test(val) ? `"${val.replace(/"/g, '\\"')}"` : val;
+  if (!/[\s#"'`]/.test(val)) return val;
+  // dotenv does not unescape `\"`, so pick a quote the value lacks.
+  const quote = ['"', "'", '`'].find((q) => !val.includes(q)) ?? '"';
+  return `${quote}${val}${quote}`;
+}
+
+/** How many lines the entry starting at `start` takes: a quoted value may span several. */
+function entryLength(lines: string[], start: number): number {
+  const opening = lines[start]!.match(/^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*(["'`])(.*)$/);
+  if (!opening) return 1;
+  const [, quote, rest] = opening;
+  if (rest!.includes(quote!)) return 1;
+  for (let i = start + 1; i < lines.length; i++) if (lines[i]!.includes(quote!)) return i - start + 1;
+  return 1;
 }
 
 /**
@@ -58,7 +71,8 @@ export function writeEnvFile(cwd: string, kv: Record<string, string>): { path: s
   const seen = new Set<string>();
   const out: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/);
     if (!m) {
       out.push(line);
@@ -66,9 +80,13 @@ export function writeEnvFile(cwd: string, kv: Record<string, string>): { path: s
     }
     const key = m[1];
     if (!key) continue;
+    const entry = lines.slice(i, i + entryLength(lines, i));
+    i += entry.length - 1;
     if (Object.prototype.hasOwnProperty.call(kv, key)) {
       const val = kv[key] ?? '';
-      out.push(`${key}=${escapeEnvValue(val)}`);
+      // An unchanged value keeps its own quoting and line breaks.
+      if (dotenv.parse(entry.join('\n'))[key] === val) out.push(...entry);
+      else out.push(`${key}=${escapeEnvValue(val)}`);
       seen.add(key);
     }
     // else: key was removed from the posted kv — drop the existing line.

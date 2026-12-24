@@ -1,5 +1,7 @@
 import { AGENT_RUN_TIMEOUT_MS, AIRunner, AIRunOptions, AIRunResult, AISessionOptions } from './base';
 import { logger } from '../logger';
+import { currentScripts, type AgentScripts } from '../agentScripts';
+import { runScripts } from '../isolation';
 import { parseAnthropicTokens, pickNextToken } from '../config';
 import { getMcpState } from '../mcp';
 import { getAssetDirs } from './skillsContext';
@@ -79,7 +81,23 @@ export class AnthropicSdkRunner implements AIRunner {
     return Math.min(RETRY_BACKOFF_BASE_MS * 2 ** attempt, RETRY_BACKOFF_MAX_MS);
   }
 
+  /** This agent runs inside aidev, so the scripts run on their own, around it. */
   async run(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
+    let scripts: AgentScripts;
+    try {
+      scripts = currentScripts(options?.cwd);
+    } catch (err) {
+      return { success: false, output: '', error: err instanceof Error ? err.message : String(err) };
+    }
+    const before = await runScripts({ before: scripts.before, after: [] }, { cwd: options?.cwd });
+    if (before.status !== 0) return { success: false, output: '', error: before.stderr };
+
+    const result = await this.runSdk(prompt, notes, options);
+    await runScripts({ before: [], after: scripts.after }, { cwd: options?.cwd, agentExitCode: result.success ? 0 : 1 });
+    return result;
+  }
+
+  private async runSdk(prompt: string, notes?: string, options?: AIRunOptions): Promise<AIRunResult> {
     const fullPrompt = notes ? `${prompt}\n\nAdditional context:\n${notes}` : prompt;
 
     if (options?.signal?.aborted) {

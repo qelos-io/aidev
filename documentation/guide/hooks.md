@@ -2,7 +2,7 @@
 
 Set `AIDEV_HOOKS_PATH` in `.env.aidev` to a path relative to the project directory or an absolute path. `aidev init` writes `.aidev/aidev.hooks.ts` and sets `AIDEV_HOOKS_PATH=.aidev/aidev.hooks.ts` by default.
 
-The module should export an object (or `export default`) whose properties are optional async functions. Only known hook names are used; anything else is ignored. The exception to "functions" is the pair of [bash scripts](#bash-around-the-agent-isolation-mode). If a hook throws, the current operation stops. If a hook returns an object, it replaces the context for that step.
+The module should export an object (or `export default`) whose properties are optional async functions. Only known hook names are used; anything else is ignored. The exception to "functions" is the pair of [bash scripts](#bash-around-the-agent). If a hook throws, the current operation stops. If a hook returns an object, it replaces the context for that step.
 
 ## Hook names
 
@@ -16,30 +16,50 @@ The module should export an object (or `export default`) whose properties are op
 | `beforeThinkingTask` / `afterThinkingTask` | Thinking-tag tasks (subtask plan) | `beforeThinkingTask` may adjust `subtasks` before steps run |
 | `beforeReviewTask` / `afterReviewTask` | Review tasks with unresolved PR comments | `threads`, `prompt`, `branchName`; `afterReviewTask` has `success`, `resolvedCount` |
 
-## Bash around the agent (isolation mode)
+## Bash around the agent
 
-In [isolation mode](./isolation.md), two more exports run inside the agent's container, before and after the agent. Unlike the hooks above, they are **strings of bash**, not functions:
+Run bash before and after the agent, for example to install dependencies, start a test database or run checks. In [isolation mode](./isolation.md) it runs in the agent's container; otherwise on your machine.
 
-```ts
-export const beforeAgentRun = `
-  npm ci --prefer-offline
-  export DATABASE_URL=sqlite:///tmp/test.db
-`;
+A script is either **inline bash** or **the path of a `.sh` file**, relative to the project. The file is copied to where the agent runs.
 
-export const afterAgentRun = `
-  echo "$AIDEV_AGENT finished with $AIDEV_AGENT_EXIT_CODE"
-  npm test || true
-`;
+| Where you set it | When it runs |
+|---|---|
+| `AIDEV_BEFORE_AGENT_RUN` / `AIDEV_AFTER_AGENT_RUN` in your env files | Around every agent call |
+| `beforeAgentRun` / `afterAgentRun` exported by the hooks file (strings, not functions) | Around every agent call |
+| `execScript` returned by `beforeEachTask` / `beforeNonCodeTask` | Before each agent call of that task |
+| `execScript` returned by `afterEachTask` / `afterNonCodeTask` | Once, when the hook returns |
+
+```bash
+# .env.aidev
+AIDEV_BEFORE_AGENT_RUN=.aidev/before-agent.sh
+AIDEV_AFTER_AGENT_RUN='echo "$AIDEV_AGENT finished with $AIDEV_AGENT_EXIT_CODE"'
 ```
 
-- They run in the **same container** as the agent, in the repository. What `beforeAgentRun` exports or starts in the background is there for the agent, and is gone when the container exits.
-- `beforeAgentRun` stops at the first failing command, and the agent does not start. aidev treats that as a failed agent, so it moves on to the next one in `AGENTS`.
-- `afterAgentRun` runs whether the agent succeeded or not, and does not change the result. It does not run if aidev aborts the run and removes the container.
-- `$AIDEV_AGENT` is the agent's name. `$AIDEV_AGENT_EXIT_CODE` is set in `afterAgentRun`.
-- Their output goes to the log, not into the agent's answer.
-- They run around **every** agent call, including follow-ups, conflict resolution and review, so keep them quick and safe to repeat.
-- They have the same access as the agent, including its API key. Without isolation mode they are skipped: aidev never runs them on your machine.
-- The container needs `bash` (the published images have it), and they do not run for `aidev isolation shell`.
+```ts
+// .aidev/aidev.hooks.ts
+export const beforeAgentRun = `npm ci --prefer-offline`;
+
+export async function beforeEachTask(context) {
+  return { ...context, execScript: `export TASK_ID=${context.task.id}` };
+}
+
+export async function afterNonCodeTask() {
+  return { execScript: '.aidev/report.sh' };
+}
+```
+
+### How they run
+
+- "Before" scripts run in the order of the table, in the **same shell environment the agent gets**: what they export or start in the background is there for the agent. The first failing command stops them and the agent does not start; aidev counts that as a failed agent and tries the next one in `AGENTS`.
+- "After" scripts run whether the agent succeeded or not and do not change the result. `$AIDEV_AGENT_EXIT_CODE` holds it. They do not run if aidev aborts the agent.
+- A task's `execScript` "before" runs again for each agent call of the task, including fallbacks and the follow-up, so keep it safe to repeat.
+- A task's `execScript` "after" runs on its own, in a new container in isolation mode. `afterEachTask` is called after the commit and push, so files it changes are not committed. To change what gets committed, use `afterAgentRun`.
+- Script output goes to the log, not into the agent's answer. Processes they leave in the background are stopped.
+- They need `bash`. On Windows without isolation, install Git Bash and put it on `PATH`.
+- `anthropic-sdk` runs inside aidev, so what a "before" script exports does not reach it.
+- Tasks handled with the thinking or planning tag, and PR review runs, do not call the four task hooks above; the first two rows of the table still apply to their agent calls.
+
+Without isolation mode these scripts run on your machine with your user's permissions, so treat a hooks file or env file from someone else as code.
 
 ## Second argument: `vm`
 

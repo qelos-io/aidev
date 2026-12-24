@@ -137,9 +137,6 @@ async function runWithFilter(filter: string | undefined, taskId?: string, worktr
     }
     const runners = createRunners(config);
     const hooks = loadHooks(config.hooksPath);
-    if (!config.isolation && (hooks.beforeAgentRun || hooks.afterAgentRun)) {
-      logger.warn('beforeAgentRun / afterAgentRun only run in isolation mode (AIDEV_ISOLATION=true) — skipping them.');
-    }
     const hookVM = createHookVM(provider, runners);
     // A failure while working on tasks must not starve the review/merge phases below: tasks
     // already sitting in Review (tagged agent-review / accepted) would otherwise never be

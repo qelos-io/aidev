@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { planRtk, prepareIsolation, setIsolationState, spawnAgent, type IsolationState } from '../isolation';
+import { configureAgentScripts } from '../agentScripts';
 import type { Config } from '../types';
 
 const image = process.env.AIDEV_E2E_IMAGE;
@@ -168,9 +169,9 @@ describe('isolation mode in a real container', { skip: !image }, () => {
       'chmod +x /tmp/bin/claude',
       'export PATH=/tmp/bin:$PATH MARK=from-before',
     ].join('\n');
-    setIsolationState({ ...iso, agentScripts: { before, after: 'ls /tmp/bin/claude; echo "after $AIDEV_AGENT $AIDEV_AGENT_EXIT_CODE"' } });
+    configureAgentScripts({ hooksPath: '', beforeAgentRun: before, afterAgentRun: 'ls /tmp/bin/claude; echo "after $AIDEV_AGENT $AIDEV_AGENT_EXIT_CODE"' } as Config);
     const res = await spawnAgent('claude', [], { cwd: repo, env: process.env, input: 'the prompt' });
-    setIsolationState(iso);
+    configureAgentScripts({ hooksPath: '' } as Config);
 
     assert.equal(res.status, 0, res.stderr);
     assert.equal(res.stdout, 'agent got from-before: the prompt\n');

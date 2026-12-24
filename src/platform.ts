@@ -193,6 +193,8 @@ export function spawnCommand(
 }
 
 export interface SpawnAsyncOptions {
+  /** Settle this long after the process exits, even if something it left behind holds its pipes. */
+  exitGraceMs?: number;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   input?: string;
@@ -278,7 +280,7 @@ export function spawnCommandAsync(
   options: SpawnAsyncOptions = {}
 ): Promise<SpawnAsyncResult> {
   const { bin, args: spawnArgs } = resolveSpawnCommand(command, args);
-  const { cwd, env, input, timeout, signal } = options;
+  const { cwd, env, input, timeout, signal, exitGraceMs } = options;
 
   return new Promise((resolve) => {
     const child = spawn(bin, spawnArgs, {
@@ -336,6 +338,16 @@ export function spawnCommandAsync(
           error: new Error('timeout'),
         });
       }, timeout);
+    }
+
+    if (exitGraceMs !== undefined) {
+      child.on('exit', (status) => {
+        setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish({ status, stdout, stderr, aborted });
+        }, exitGraceMs).unref();
+      });
     }
 
     child.on('close', (status) => {

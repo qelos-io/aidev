@@ -466,6 +466,8 @@ export function loadConfig(customEnvPath?: string): Config {
     isolationEnv,
     isolationDockerArgs,
     isolationRtk,
+    beforeAgentRun: process.env.AIDEV_BEFORE_AGENT_RUN || '',
+    afterAgentRun: process.env.AIDEV_AFTER_AGENT_RUN || '',
     isolationBrowser,
     isolationProviderAccess,
     _envPath: envPath,

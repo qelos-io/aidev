@@ -8,6 +8,8 @@ import { randomUUID } from 'node:crypto';
 import { logger, logRunStart } from '../logger';
 import { isScreenAvailable } from '../platform';
 import * as git from '../git';
+import { clearTaskScript, readScript, setTaskScript } from '../agentScripts';
+import { runScripts } from '../isolation';
 import {
   isGhAuthenticated, isGhInstalled, isGitHubRemote, resolveGithubRepo, createPullRequest,
   getPrNumberForBranch, fetchUnresolvedReviewThreads, resolveReviewThread,
@@ -1228,6 +1230,7 @@ async function processTask(
     }
     return 'processed';
   } finally {
+    clearTaskScript();
     clearActiveTask(process.cwd());
   }
 }
@@ -1681,12 +1684,17 @@ async function implementTask(
   }
 
   if (workDir === repoRoot) {
-    return implementTaskOnBranch(task, branchName, branchExists, config, provider, runners, hooks, vm, workDir);
+    try {
+      return await implementTaskOnBranch(task, branchName, branchExists, config, provider, runners, hooks, vm, workDir);
+    } finally {
+      clearTaskScript();
+    }
   }
 
   try {
     return await implementTaskOnBranch(task, branchName, branchExists, config, provider, runners, hooks, vm, workDir);
   } finally {
+    clearTaskScript();
     unlinkWorktreeSkills();
     // Keeps the branch; leaves the worktree only when it still holds uncommitted work.
     releaseWorktree(workDir, repoRoot);
@@ -1768,7 +1776,9 @@ async function implementTaskOnBranch(
   if (vm) {
     const taskCtx: TaskContext = { task: safeTask, config, branchName, prompt: implementPrompt };
     const modified = await executeHook(hooks, 'beforeEachTask', taskCtx, vm);
-    implementPrompt = modified.prompt;
+    // A hook may return only `{ execScript }`.
+    implementPrompt = modified.prompt ?? implementPrompt;
+    if (modified.execScript) setTaskScript(modified.execScript);
   }
 
   implementPrompt = forAgent(augmentPromptForAssets(implementPrompt, task.id));
@@ -1908,10 +1918,13 @@ async function implementTaskOnBranch(
     logger.warn(`Branch pushed but failed to update task: ${err instanceof Error ? err.message : err}`);
   }
 
+  clearTaskScript();
+
   // afterEachTask hook
   if (vm) {
     const afterCtx: TaskContext & { success: boolean } = { task, config, branchName, prompt: implementPrompt, success: true };
-    await executeHook(hooks, 'afterEachTask', afterCtx, vm);
+    const after = await executeHook(hooks, 'afterEachTask', afterCtx, vm);
+    await runTaskScript(after.execScript, workDir);
   }
 
   logger.success(`Task implemented: branch ${branchName} pushed`);
@@ -2807,6 +2820,16 @@ async function buildConversationContext(
   return finalContext;
 }
 
+/** Runs what a task's "after" hook returned as `execScript`. A failure is logged, not fatal. */
+async function runTaskScript(script: string | undefined, cwd = process.cwd()): Promise<void> {
+  if (!script) return;
+  try {
+    await runScripts({ before: [], after: [readScript(script, cwd)] }, { cwd });
+  } catch (err) {
+    logger.warn(`Could not run the task's script: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
 export async function processNonCodeTask(
   task: Task,
   filter: RunFilter,
@@ -2896,6 +2919,7 @@ export async function processNonCodeTask(
     }
     return 'processed';
   } finally {
+    clearTaskScript();
     clearActiveTask(process.cwd());
   }
 }
@@ -2933,7 +2957,8 @@ async function implementNonCodeTask(
   if (vm) {
     const ncCtx: NonCodeTaskContext = { task: safeTask, config, prompt: nonCodePrompt };
     const modified = await executeHook(hooks, 'beforeNonCodeTask', ncCtx, vm);
-    nonCodePrompt = modified.prompt;
+    nonCodePrompt = modified.prompt ?? nonCodePrompt;
+    if (modified.execScript) setTaskScript(modified.execScript);
   }
 
   nonCodePrompt = augmentPromptForAssets(nonCodePrompt, task.id);
@@ -3004,12 +3029,15 @@ async function implementNonCodeTask(
     logger.warn(`Failed to update task: ${err instanceof Error ? err.message : err}`);
   }
 
+  clearTaskScript();
+
   // afterNonCodeTask hook
   if (vm) {
     const afterCtx: NonCodeTaskContext & { success: boolean; output: string } = {
       task: safeTask, config, prompt: nonCodePrompt, success: true, output: agentOutput,
     };
-    await executeHook(hooks, 'afterNonCodeTask', afterCtx, vm);
+    const after = await executeHook(hooks, 'afterNonCodeTask', afterCtx, vm);
+    await runTaskScript(after.execScript);
   }
 
   logger.success(`Non-code task complete: ${task.name}`);
@@ -3052,6 +3080,7 @@ export async function processConsultTask(
     await implementConsultTask(task, config, provider, runners, hooks, vm);
     return 'processed';
   } finally {
+    clearTaskScript();
     clearActiveTask(process.cwd());
   }
 }
@@ -3087,7 +3116,8 @@ async function implementConsultTask(
   if (vm) {
     const ncCtx: NonCodeTaskContext = { task: safeTask, config, prompt: consultPrompt };
     const modified = await executeHook(hooks, 'beforeNonCodeTask', ncCtx, vm);
-    consultPrompt = modified.prompt;
+    consultPrompt = modified.prompt ?? consultPrompt;
+    if (modified.execScript) setTaskScript(modified.execScript);
   }
 
   consultPrompt = augmentPromptForAssets(consultPrompt, task.id);
@@ -3160,7 +3190,8 @@ async function implementConsultTask(
     const afterCtx: NonCodeTaskContext & { success: boolean; output: string } = {
       task: safeTask, config, prompt: consultPrompt, success: true, output: agentOutput,
     };
-    await executeHook(hooks, 'afterNonCodeTask', afterCtx, vm);
+    const after = await executeHook(hooks, 'afterNonCodeTask', afterCtx, vm);
+    await runTaskScript(after.execScript);
   }
 
   logger.success(`Consult task complete: ${task.name}`);
