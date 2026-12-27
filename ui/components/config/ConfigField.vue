@@ -1,5 +1,5 @@
 <template>
-  <UFormField :name="def.key" :description="def.help" class="cfg-field">
+  <UFormField :name="def.key" :description="def.help" class="cfg-field" :class="{ 'cfg-field--wide': def.kind === 'code' }">
     <template #label>
       <span class="cfg-label">
         {{ def.label }}
@@ -30,6 +30,18 @@
       @update:model-value="emit('update:modelValue', String($event ?? ''))"
     />
 
+    <UTextarea
+      v-else-if="def.kind === 'code'"
+      :model-value="modelValue"
+      :placeholder="def.placeholder ?? ''"
+      :rows="2"
+      autoresize
+      spellcheck="false"
+      class="w-full"
+      :ui="{ base: 'font-mono text-[0.8125rem]' }"
+      @update:model-value="emit('update:modelValue', String($event ?? ''))"
+    />
+
     <UInput
       v-else
       :model-value="modelValue"
@@ -51,6 +63,11 @@
         />
       </template>
     </UInput>
+
+    <p v-if="blankSaved" class="cfg-blank">
+      Saved as blank: aidev will not pass {{ def.key }} into the container, even if your shell has it.
+      <UButton color="neutral" variant="link" size="sm" class="p-0" @click="emit('remove')">Remove the line</UButton>
+    </p>
   </UFormField>
 </template>
 
@@ -61,14 +78,14 @@ export interface FieldDef {
   help?: string;
   placeholder?: string;
   secret?: boolean;
-  kind?: 'text' | 'bool' | 'select';
+  kind?: 'text' | 'bool' | 'select' | 'code';
   /** For bool fields: the value aidev uses when the key is blank. */
   defaultOn?: boolean;
   options?: { label: string; value: string; icon?: string; avatar?: { src: string; alt?: string } }[];
 }
 
-const props = withDefaults(defineProps<{ def: FieldDef; modelValue?: string; changed?: boolean }>(), { modelValue: '' });
-const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
+const props = withDefaults(defineProps<{ def: FieldDef; modelValue?: string; changed?: boolean; blankSaved?: boolean }>(), { modelValue: '' });
+const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'remove'): void }>();
 
 const reveal = ref(false);
 const selectedOption = computed(() => props.def.options?.find((o) => o.value === props.modelValue));
@@ -82,6 +99,8 @@ function onToggle(v: boolean) {
 </script>
 
 <style scoped>
+.cfg-field--wide { grid-column: 1 / -1; }
+.cfg-blank { margin: 0.375rem 0 0; font-size: 0.8125rem; color: var(--wb-ink-soft); }
 .cfg-label { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 600; color: var(--ui-text-highlighted); }
 .cfg-edited {
   font-size: 0.6875rem; font-weight: 600; padding: 0.0625rem 0.4rem; border-radius: 999px;

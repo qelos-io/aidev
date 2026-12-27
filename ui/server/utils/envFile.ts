@@ -37,8 +37,10 @@ export function readEnvFile(cwd: string): EnvFileResult {
 // match the format `aidev init` emits.
 export function escapeEnvValue(val: string): string {
   if (!/[\s#"'`]/.test(val)) return val;
-  // dotenv does not unescape `\"`, so pick a quote the value lacks.
-  const quote = ['"', "'", '`'].find((q) => !val.includes(q)) ?? '"';
+  // dotenv does not unescape `\"`, so pick a quote the value lacks. In double
+  // quotes it would also turn a written `\n` into a line break.
+  const quote = ['"', "'", '`'].find((q) => !val.includes(q) && !(q === '"' && val.includes('\\n')));
+  if (!quote) throw new Error('A value using all of " \' ` cannot be saved here. Put it in a .sh file and use its path.');
   return `${quote}${val}${quote}`;
 }
 
