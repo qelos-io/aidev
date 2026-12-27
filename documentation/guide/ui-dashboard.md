@@ -13,9 +13,13 @@ The command prints a `http://127.0.0.1:<port>/login?token=<token>` URL — click
 
 ## Isolation mode
 
-The dashboard has no screen for [isolation mode](/guide/isolation) yet. Set the `AIDEV_ISOLATION*` variables on the config page or in `.env.aidev`, and use the `aidev isolation` commands in a terminal.
+The config page has an **Isolation (Docker)** section for [isolation mode](/guide/isolation):
 
-- The agent list shows which CLIs are installed on your machine. In isolation mode they run from the Docker image, so check `aidev isolation status` instead.
-- Clearing a saved field leaves `KEY=` in `.env.aidev`. For agent keys and models, isolation mode reads that as "don't pass it, even if the shell sets it".
+- Turn it on or off, and set the container options.
+- Each assistant then shows the keys it can use. A saved key that you clear stays as a blank line, which keeps that variable out of the container; **Remove the line** deletes it.
+- **Check sign-ins** shows which assistants can sign in (`aidev isolation status`). The first check downloads the images.
+- **Update images**, **Log out** and **Delete container data** match the `aidev isolation` commands. Logging in needs a terminal, so the page gives you the commands to copy.
+
+**Before and after the assistant** edits `AIDEV_BEFORE_AGENT_RUN` and `AIDEV_AFTER_AGENT_RUN`, see [Bash around the agent](/guide/hooks#bash-around-the-agent).
 
 See `ui/docs/handover/` in the repository for per-screen design notes when extending the dashboard.

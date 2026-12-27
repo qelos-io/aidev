@@ -32,6 +32,10 @@ export default defineEventHandler(async (event) => {
     kv[k] = String(v);
   }
 
-  writeEnvFile(cwd, kv);
+  try {
+    writeEnvFile(cwd, kv);
+  } catch (err) {
+    throw createError({ statusCode: 400, statusMessage: err instanceof Error ? err.message : String(err) });
+  }
   return readEnvFile(cwd);
 });

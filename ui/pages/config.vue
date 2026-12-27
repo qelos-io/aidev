@@ -101,7 +101,7 @@
               <h2 id="ai-h">AI assistants</h2>
               <p>aidev tries the first assistant. If it fails, it moves on to the next one down the list.</p>
             </div>
-            <div class="test-row">
+            <div v-if="!isolated" class="test-row">
               <USelect v-model="testAgent" :items="agentTestOptions" aria-label="Assistant to test" class="w-48" />
               <UButton color="neutral" variant="soft" icon="i-lucide-flask-conical" :loading="testing.ai" :disabled="testing.ai || !testAgent" @click="testAi">
                 Test
@@ -109,7 +109,12 @@
             </div>
           </div>
 
-          <p v-if="agentsLoaded" class="found-line" aria-live="polite">
+          <p v-if="isolated" class="found-line">
+            <UIcon name="i-lucide-container" class="size-4" aria-hidden="true" />
+            Assistants run inside Docker, so they don't need to be installed on this computer.
+            <UButton color="neutral" variant="link" class="p-0 whitespace-nowrap shrink-0" @click="jump('isolation')">Check sign-ins</UButton>
+          </p>
+          <p v-else-if="agentsLoaded" class="found-line" aria-live="polite">
             <template v-if="installedNames.length">
               <UIcon name="i-lucide-circle-check" class="size-4 text-success" aria-hidden="true" />
               Installed on this computer: <strong>{{ installedNames.join(', ') }}</strong>
@@ -151,7 +156,16 @@
               </div>
 
               <div v-if="agentFieldsVisible(block.type).length" class="fields">
-                <ConfigField v-for="f in agentFieldsVisible(block.type)" :key="f.key" v-model="kv[f.key]" :def="f" :changed="isChanged(f.key)" />
+                <ConfigField
+                  v-for="f in agentFieldsVisible(block.type)"
+                  :key="f.key"
+                  :model-value="kv[f.key]"
+                  :def="f"
+                  :changed="isChanged(f.key)"
+                  :blank-saved="blankSaved(f.key)"
+                  @update:model-value="setValue(f.key, $event)"
+                  @remove="removeLine(f.key)"
+                />
               </div>
               <p v-else-if="agentCliHelp[block.type]" class="agent-note">{{ agentCliHelp[block.type] }}</p>
             </li>
@@ -183,9 +197,18 @@
           <div v-for="sub in g.groups" :key="sub.title" class="sub">
             <h3 v-if="sub.title">{{ sub.title }}</h3>
             <div class="fields">
-              <ConfigField v-for="f in sub.fields" :key="f.key" v-model="kv[f.key]" :def="f" :changed="isChanged(f.key)" />
+              <ConfigField v-for="f in sub.fields" :key="f.key" :model-value="kv[f.key]" :def="f" :changed="isChanged(f.key)" @update:model-value="setValue(f.key, $event)" />
             </div>
           </div>
+          <ConfigIsolationPanel
+            v-if="g.id === 'isolation'"
+            :docker="docker"
+            :enabled="isolated"
+            :dirty="dirty"
+            :agents="isolationAgents"
+            :statuses="isoStatus"
+            @status="applyStatus"
+          />
         </section>
 
         <!-- Advanced -->
@@ -247,6 +270,7 @@
 <script setup lang="ts">
 import { useApi } from '~/composables/useApi';
 import type { FieldDef } from '~/components/config/ConfigField.vue';
+import type { IsolationAgentStatus } from '~/components/config/IsolationPanel.vue';
 
 interface EnvFileResult { path: string; exists: boolean; values: Record<string, string>; keys: string[] }
 interface TestResult { ok: boolean; message: string }
@@ -271,7 +295,9 @@ const original = reactive<Record<string, string>>({});
 // Keys that actually exist in the file on disk. Blank keys that were never in the
 // file must not be written back: a blank local `KEY=` overrides a value inherited
 // through AIDEV_ENV_EXTEND, which silently breaks the project's config.
-const fileKeys = new Set<string>();
+const fileKeys = reactive(new Set<string>());
+// Lines to delete from the file, though their field already reads as blank.
+const removed = reactive(new Set<string>());
 
 const testing = reactive({ provider: false, ai: false });
 const testResults = reactive<{ provider: TestResult | null; ai: TestResult | null }>({ provider: null, ai: null });
@@ -366,9 +392,18 @@ async function loadInstalled() {
 }
 const installedNames = computed(() => AGENT_IDS.filter((id) => installed[id]).map((id) => agentMeta(id).name));
 function isMissing(type: string): boolean {
-  return agentsLoaded.value && agentMeta(type).kind === 'cli' && installed[type] === false;
+  return !isolated.value && agentsLoaded.value && agentMeta(type).kind === 'cli' && installed[type] === false;
 }
 function statusOf(type: string): { label: string; color: 'success' | 'warning' | 'neutral'; icon: string } | null {
+  if (isolated.value) {
+    if (type === 'anthropic-sdk') return { label: 'Does not run in Docker', color: 'warning', icon: 'i-lucide-triangle-alert' };
+    const status = isoStatus.value[type];
+    if (!status) return { label: 'Runs in Docker', color: 'neutral', icon: 'i-lucide-container' };
+    if (!status.installed) return { label: 'Not in the image', color: 'warning', icon: 'i-lucide-triangle-alert' };
+    return status.signedIn
+      ? { label: 'Can sign in', color: 'success', icon: 'i-lucide-check' }
+      : { label: 'Not signed in', color: 'warning', icon: 'i-lucide-key-round' };
+  }
   if (!agentsLoaded.value) return null;
   if (agentMeta(type).kind === 'api') {
     return kv.ANTHROPIC_API_KEY?.trim()
@@ -420,6 +455,26 @@ const AGENT_FIELDS: Record<string, FieldDef[]> = {
   ],
   antigravity: [],
 };
+// In a container an agent cannot see this computer's logins, so it needs a key.
+const key = (name: string, label: string, help?: string): FieldDef => ({ key: name, label, help, secret: true });
+const AGENT_KEY_FIELDS: Record<string, FieldDef[]> = {
+  claude: [
+    key('CLAUDE_CODE_OAUTH_TOKEN', 'Subscription token', 'Uses your Claude subscription. Create it by running: claude setup-token'),
+    key('ANTHROPIC_API_KEY', 'API key', 'Billed per use. Not needed if you set a subscription token.'),
+  ],
+  codex: [key('OPENAI_API_KEY', 'OpenAI API key')],
+  cursor: [key('CURSOR_API_KEY', 'Cursor API key')],
+  devin: [key('WINDSURF_API_KEY', 'Windsurf API key')],
+  antigravity: [key('GEMINI_API_KEY', 'Gemini API key', 'Billed through the Gemini API.')],
+  opencode: [
+    key('OPENROUTER_API_KEY', 'OpenRouter API key', 'Set the key of whichever provider your model uses.'),
+    key('ANTHROPIC_API_KEY', 'Anthropic API key'),
+    key('OPENAI_API_KEY', 'OpenAI API key'),
+    key('GEMINI_API_KEY', 'Gemini API key'),
+  ],
+};
+const AGENT_KEY_NAMES = [...new Set(Object.values(AGENT_KEY_FIELDS).flat().map((f) => f.key))];
+
 const agentCliHelp: Record<string, string> = {
   cursor: 'Uses the Cursor `agent` command. Nothing else to set up here.',
   codex: 'Uses the `codex` command. Sign in with `codex login`, or set OPENAI_API_KEY.',
@@ -432,6 +487,48 @@ const agentCliHelp: Record<string, string> = {
 const bool = (key: string, label: string, help: string, defaultOn: boolean): FieldDef => ({ key, label, help, kind: 'bool', defaultOn });
 
 const FIELD_SECTIONS: SectionDef[] = [
+  {
+    id: 'isolation',
+    title: 'Isolation (Docker)',
+    blurb: 'Run the AI assistants inside a container that only sees this project, instead of directly on your computer.',
+    icon: 'i-lucide-container',
+    keywords: 'isolation docker container sandbox security sign in login image browser rtk',
+    groups: [
+      {
+        fields: [
+          bool('AIDEV_ISOLATION', 'Run assistants in Docker', 'Each assistant then needs its own key or a login inside the container.', false),
+        ],
+      },
+      {
+        title: 'Container options',
+        fields: [
+          bool('AIDEV_ISOLATION_BROWSER', 'Include a headless browser', 'Turn off for a smaller download.', true),
+          bool('AIDEV_ISOLATION_RTK', 'Shorten command output', 'Uses rtk to save AI tokens.', true),
+          bool('AIDEV_ISOLATION_PROVIDER_ACCESS', 'Let assistants use your task tool', 'They can then read and change tickets.', true),
+          bool('AIDEV_STRICT_MODEL', 'Never switch to another model', 'Fail instead of falling back when the chosen model is unavailable.', false),
+          { key: 'AIDEV_ISOLATION_IMAGE', label: 'Your own image', help: 'Leave blank to use the aidev images.', placeholder: 'ghcr.io/my-org/agents:latest' },
+          { key: 'AIDEV_ISOLATION_DOCKERFILE', label: 'Your own Dockerfile', placeholder: '.aidev/docker/Dockerfile' },
+          { key: 'AIDEV_ISOLATION_ENV', label: 'Extra variables to pass in', help: 'Names, separated by commas.' },
+          { key: 'AIDEV_ISOLATION_DOCKER_ARGS', label: 'Extra docker run options' },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'scripts',
+    title: 'Before and after the assistant',
+    blurb: 'Commands to run around every assistant call: in the container when isolation is on, otherwise on this computer.',
+    icon: 'i-lucide-square-terminal',
+    keywords: 'script bash shell before after setup install test hooks',
+    groups: [
+      {
+        fields: [
+          { key: 'AIDEV_BEFORE_AGENT_RUN', label: 'Run before', kind: 'code', help: 'Commands, or the path of a .sh file. If one fails, the assistant does not start.', placeholder: 'npm ci --prefer-offline' },
+          { key: 'AIDEV_AFTER_AGENT_RUN', label: 'Run after', kind: 'code', help: 'Runs whether the assistant succeeded or not.', placeholder: '.aidev/after-agent.sh' },
+        ],
+      },
+    ],
+  },
   {
     id: 'behavior',
     title: 'How aidev works',
@@ -547,12 +644,54 @@ const managedKeys = computed(() => {
   for (const f of allSchemaFields.value) all.add(f.key);
   for (const fields of Object.values(PROVIDER_FIELDS)) for (const f of fields) all.add(f.key);
   for (const fields of Object.values(AGENT_FIELDS)) for (const f of fields) all.add(f.key);
+  if (isolated.value) for (const name of AGENT_KEY_NAMES) all.add(name);
   return all;
 });
-const otherKeys = computed(() => Object.keys(kv).filter((k) => !managedKeys.value.has(k)).sort());
+const otherKeys = computed(() =>
+  Object.keys(kv)
+    .filter((k) => !managedKeys.value.has(k) && !(AGENT_KEY_NAMES.includes(k) && !fileKeys.has(k) && !kv[k]))
+    .sort(),
+);
 
 function isChanged(key: string): boolean {
-  return (kv[key] ?? '') !== (original[key] ?? '');
+  return removed.has(key) || (kv[key] ?? '') !== (original[key] ?? '');
+}
+
+function setValue(key: string, value: string) {
+  removed.delete(key);
+  kv[key] = value;
+}
+
+/* ------------------------------- isolation -------------------------------- */
+
+const docker = ref<'ready' | 'stopped' | 'missing' | null>(null);
+const inherited = ref<{ values: Record<string, string>; keys: string[] }>({ values: {}, keys: [] });
+const isoStatus = ref<Record<string, IsolationAgentStatus>>({});
+
+const isolated = computed(() => {
+  const value = fileKeys.has('AIDEV_ISOLATION') || kv.AIDEV_ISOLATION ? kv.AIDEV_ISOLATION : inherited.value.values.AIDEV_ISOLATION;
+  return /^(true|1|yes|docker)$/i.test((value ?? '').trim());
+});
+const isolationAgents = computed(() => [...new Set(agentBlocks.value.map((b) => b.type))].filter((t) => t !== 'anthropic-sdk'));
+
+function blankSaved(key: string): boolean {
+  const withheld = AGENT_KEY_NAMES.includes(key) || key.endsWith('_MODEL');
+  return isolated.value && withheld && fileKeys.has(key) && !removed.has(key) && !(kv[key] ?? '').trim();
+}
+function removeLine(key: string) {
+  removed.add(key);
+}
+function applyStatus(agents: IsolationAgentStatus[]) {
+  isoStatus.value = Object.fromEntries(agents.map((a) => [a.agent, a]));
+}
+async function loadIsolation() {
+  try {
+    const res = await api<{ docker: 'ready' | 'stopped' | 'missing'; inherited: { values: Record<string, string>; keys: string[] } }>('/api/isolation');
+    docker.value = res.docker;
+    inherited.value = res.inherited;
+  } catch {
+    docker.value = null; // the settings can still be edited
+  }
 }
 const changedCount = computed(() => {
   const keys = new Set([...Object.keys(kv), ...Object.keys(original)]);
@@ -580,14 +719,23 @@ function textMatches(text: string): boolean {
 const providerFieldsAll = computed<FieldDef[]>(() => PROVIDER_FIELDS[(kv.PROVIDER || 'clickup').toLowerCase()] ?? []);
 const providerFieldsVisible = computed(() => providerFieldsAll.value.filter((f) => fieldMatches(f) || textMatches('task tool provider connection')));
 function agentFieldsVisible(type: string): FieldDef[] {
-  return (AGENT_FIELDS[type] ?? []).filter((f) => fieldMatches(f) || textMatches('ai assistants agents model'));
+  const keys = isolated.value ? (AGENT_KEY_FIELDS[type] ?? []).map((f) =>
+    inherited.value.keys.includes(f.key) ? { ...f, placeholder: 'Set in your shared settings or environment' } : f,
+  ) : [];
+  return [...keys, ...(AGENT_FIELDS[type] ?? [])].filter((f) => fieldMatches(f) || textMatches('ai assistants agents model'));
+}
+
+/** A container switch left blank here still follows the shared file or environment. */
+function withInherited(f: FieldDef): FieldDef {
+  const value = inherited.value.values[f.key];
+  return f.kind === 'bool' && value ? { ...f, defaultOn: !/^(false|0|no|off)$/i.test(value.trim()) } : f;
 }
 
 const fieldSections = computed(() =>
   FIELD_SECTIONS.map((s) => {
     const sectionHit = textMatches(`${s.title} ${s.keywords}`);
     const groups = (s.groups ?? [])
-      .map((g) => ({ ...g, fields: g.fields.filter((f) => sectionHit || fieldMatches(f)) }))
+      .map((g) => ({ ...g, fields: g.fields.filter((f) => sectionHit || fieldMatches(f)).map(withInherited) }))
       .filter((g) => g.fields.length > 0);
     return { ...s, groups };
   }).filter((s) => s.groups.length > 0),
@@ -675,6 +823,8 @@ function applyData(data: EnvFileResult) {
   for (const k of Object.keys(original)) delete original[k];
   fileKeys.clear();
   for (const k of Object.keys(data.values)) fileKeys.add(k);
+  removed.clear();
+  isoStatus.value = {}; // what was checked may no longer match the saved settings
   // Every key the form binds to needs a slot so v-model stays reactive even
   // when the file does not define it yet.
   const seed: Record<string, string> = {};
@@ -683,6 +833,7 @@ function applyData(data: EnvFileResult) {
   for (const f of allSchemaFields.value) seed[f.key] = data.values[f.key] ?? '';
   for (const fields of Object.values(PROVIDER_FIELDS)) for (const f of fields) seed[f.key] = data.values[f.key] ?? '';
   for (const fields of Object.values(AGENT_FIELDS)) for (const f of fields) seed[f.key] = data.values[f.key] ?? '';
+  for (const k of AGENT_KEY_NAMES) seed[k] = data.values[k] ?? '';
   for (const [k, v] of Object.entries(data.values)) seed[k] = v;
   for (const [k, v] of Object.entries(seed)) {
     kv[k] = v;
@@ -708,6 +859,7 @@ async function reload() {
 }
 
 function discard() {
+  removed.clear();
   for (const k of Object.keys(kv)) if (!(k in original)) delete kv[k];
   for (const [k, v] of Object.entries(original)) kv[k] = v;
   agentBlocks.value = parseAgentBlocks(kv.AGENTS || '');
@@ -716,7 +868,7 @@ function discard() {
 function valuesToSave(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(kv)) {
-    if ((v ?? '') !== '' || fileKeys.has(k)) out[k] = v ?? '';
+    if (!removed.has(k) && ((v ?? '') !== '' || fileKeys.has(k))) out[k] = v ?? '';
   }
   return out;
 }
@@ -730,6 +882,7 @@ async function save() {
     const data = await api<EnvFileResult>('/api/config', { method: 'PUT', body: { values: valuesToSave() } });
     savedCount.value = Object.keys(data.values).length;
     applyData(data);
+    void loadIsolation();
     saved.value = true;
     if (savedTimer) clearTimeout(savedTimer);
     savedTimer = setTimeout(() => (saved.value = false), 3000);
@@ -819,6 +972,7 @@ onBeforeRouteLeave(() => (dirty.value ? window.confirm('You have unsaved changes
 onMounted(async () => {
   window.addEventListener('beforeunload', beforeUnload);
   void loadInstalled();
+  void loadIsolation();
   await reload();
   await nextTick();
   observeSections();
